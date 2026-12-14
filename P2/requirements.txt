@@ -1,0 +1,8 @@
+numpy>=1.24
+scipy>=1.10
+pandas>=2.0
+cvxpy>=1.4
+clarabel>=0.6
+osqp>=0.6
+matplotlib>=3.7
+pytest>=7.0

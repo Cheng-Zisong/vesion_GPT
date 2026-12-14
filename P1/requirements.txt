@@ -1,0 +1,15 @@
+numpy>=1.26
+scipy>=1.11
+PyYAML>=6.0
+matplotlib>=3.8
+# Production convex-optimization stack.  CVXPY installs/uses CLARABEL as the
+# default conic backend for the validated P1-A implementation.
+cvxpy>=1.5
+clarabel
+# Development/emergency fallback. It solves the same convex SOC constraints
+# through their smooth nonlinear representation.
+casadi>=3.6.4
+# Optional commercial cross-validation backends (install separately if used):
+# Mosek>=10.1
+# cplex
+torch>=2.2

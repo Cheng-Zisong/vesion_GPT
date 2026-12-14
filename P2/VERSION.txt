@@ -1,0 +1,6 @@
+P2_HIERARCHICAL_COARSE36_FINE180_V21
+Lineage: P2_QOS_CONSISTENT_AUTORUN
+Formal objective: E_PROP_PLUS_RF_RECOURSE
+Fine grid: M=180, dt_control=1.0 s (joint/global default)
+Coarse search: 36 grouped time blocks over the same 180-grid TRUE-BEMT model
+TRUE-BEMT internal integration: dt_integrate=0.05 s

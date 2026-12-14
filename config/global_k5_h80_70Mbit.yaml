@@ -1,0 +1,391 @@
+experiment:
+  name: v32_newSolution_k5_h80_70Mbit
+  output_root: result_v32_newSolution_k5_70Mbit
+  seed: 2026
+  trajectory_cache_root: initial_trajectory_cache_v32_newSolution
+mission:
+  T_s: 180.0
+  scheduler_slot_s: 1.0
+  area_xy_m:
+  - 600.0
+  - 600.0
+  q0_m:
+  - 50.0
+  - 50.0
+  - 80.0
+  qe_m:
+  - 550.0
+  - 550.0
+  - 80.0
+  bs_m:
+  - 300.0
+  - 400.0
+  - 0.0
+objective:
+  Emax_J: 70000.0
+  mu_E: 0.9
+  mu_T: 0.1
+targets:
+- id: 1
+  position_m:
+  - 150.0
+  - 330.0
+  - 0.0
+  data_bits: 70000000.0
+  cycles_per_bit: 1000.0
+  rcs_m2: 2.0
+- id: 2
+  position_m:
+  - 300.0
+  - 120.0
+  - 0.0
+  data_bits: 70000000.0
+  cycles_per_bit: 1000.0
+  rcs_m2: 2.0
+- id: 3
+  position_m:
+  - 470.0
+  - 360.0
+  - 0.0
+  data_bits: 70000000.0
+  cycles_per_bit: 1000.0
+  rcs_m2: 2.0
+- id: 4
+  position_m:
+  - 90.0
+  - 240.0
+  - 0.0
+  data_bits: 70000000.0
+  cycles_per_bit: 1000.0
+  rcs_m2: 2.0
+- id: 5
+  position_m:
+  - 565.0
+  - 440.0
+  - 0.0
+  data_bits: 70000000.0
+  cycles_per_bit: 1000.0
+  rcs_m2: 2.0
+isac:
+  fc_Hz: 2.8e10
+  Bc_Hz: 1.0e7
+  Bs_Hz: 1.0e7
+  upa_tx:
+  - 3
+  - 3
+  upa_rx:
+  - 3
+  - 3
+  element_spacing_lambda: 0.5
+  Gt_element_linear: 1.0
+  Gr_element_linear: 1.0
+  Gb_linear: 1.0
+  pathloss_exp_comm: 2.0
+  d0_m: 1.0
+  T0_K: 290.0
+  Pmax_W: 1.0
+  reserve_fraction: 0.0
+  gamma_c_base_dB: -2.0
+  gamma_s_base_dB: -3.0
+  radar_duty: 0.1
+  radar_pulse_s: 1.0e-07
+  zeta_r: 120.0
+  fd_position_m: 0.1
+  fd_attitude_rad: 0.001
+  sinr_margin_init_dB: 2.5
+  robust_angle_init_deg: 2.5
+mec:
+  FU_Hz: 1.0e9
+  FB_Hz: 1.0e10
+  kappa_U: 1.0e-28
+initial_conditions:
+  velocity_m_s:
+  - 0.0
+  - 0.0
+  - 0.0
+  euler_attitude_rad:
+  - 0.0
+  - 0.0
+  - 0.0
+  euler_rates_rad_s:
+  - 0.0
+  - 0.0
+  - 0.0
+flight:
+  mass_kg: 3.0
+  g: 9.8
+  arm_m: 0.3
+  Jxyz:
+  - 0.0429
+  - 0.0429
+  - 0.07703
+  Jm: 0.000802
+  Crxyz:
+  - 0.11
+  - 0.11
+  - 0.2
+  C_txyz:
+  - 0.016
+  - 0.016
+  - 0.1
+  Ct: 4.848e-05
+  Ctau: 8.891e-07
+  omega_max_rad_s: 640.0
+  Hmin_m: 60.0
+  phi_max_rad: 1.0
+  theta_max_rad: 1.0
+  terminal_speed_max_m_s: 0.1
+bemt:
+  rho_air: 1.225
+  rotor_R_m: 0.1905
+  prop_pitch_m: 0.127
+  blades: 2
+  kappa_root: 0.051
+  kappa_eff: 0.97
+  kappa_chord: 0.1
+  lift_slope_per_rad: 6.283185307179586
+  Cd0: 0.01
+  vi_max_m_s: 30.0
+  root_scan_points: 41
+  quadrature_order: 48
+  root_tol: 1.0e-08
+motor:
+  I0_A: 0.3
+  Rm_ohm: 0.194
+  KV_rpm_per_V: 380.0
+  Ktau_Nm_per_A: 0.02513
+solver:
+  socp_backend: CLARABEL
+  socp_fallback_backend: IPOPT
+  socp_verbose: false
+algorithm:
+  joint:
+    outer_iterations_max: 25
+    patience: 5
+    significant_relative_improvement: 0.0001
+    accept_absolute_tol: 1.0e-12
+    p2_early_z_trust_rounds: 10
+    p2_early_z_trust_initial_m: 0.12
+    p2_early_z_trust_max_m: 0.12
+    p2_early_z_trust_unlock_max_vh_m_s: 7.0
+    sinr_margin_anneal_rounds: 12
+    sinr_margin_hold_rounds: 18
+    robust_angle_anneal_rounds: 12
+  p1_ppo:
+    hidden:
+    - 256
+    - 256
+    activation: tanh
+    gamma: 1.0
+    gae_lambda: 0.99
+    clip_eps: 0.2
+    lr: 0.0001
+    update_epochs: 4
+    minibatch_size: 512
+    episodes_per_update: 32
+    value_coef: 0.5
+    entropy_coef: 0.01
+    max_grad_norm: 0.5
+    target_kl: 0.01
+    initial_updates: 200
+    warmstart_updates_after_p2: 100
+    terminal_fail_penalty: 5.0
+    terminal_deficit_weight: 2.0
+    feasibility_tol: 1.0e-06
+    torch_num_threads: 1
+    checkpoint_every_updates: 25
+  p2_scp:
+    dt_control_s: 1.0
+    dt_integrate_s: 0.05
+    max_iter: 10
+    trust_initial: 0.005
+    trust_min: 5.0e-06
+    trust_max: 0.1
+    shrink: 0.5
+    expand: 1.4
+    epsilon_prop_J: 0.005
+    qp_regularization: 5.0
+    endpoint_tol_m: 0.05
+    state_tube_position_m: 1.0
+    state_tube_attitude_rad: 0.02
+    state_tube_slot_stride: 1
+    true_endpoint_repair_enabled: true
+    convergence_patience: 3
+    hierarchical_coarse_to_fine_enabled: true
+    coarse_control_groups: 18
+    fine_control_groups: 180
+    coarse_max_iter: 3
+    coarse_skip_adjoint_check: true
+    coarse_convergence_patience: 2
+  phase1:
+    controller_dt_s: 1.0
+    integrator_max_step_s: 0.15
+    integrator_rtol: 2.0e-07
+    integrator_atol: 1.0e-09
+    reference_grid_dt_s: 0.05
+    spline_parameter_samples: 5000
+    path_cruise_speed_m_s: 8.0
+    path_accel_ramp_s: 30.0
+    kp_position: 0.08
+    kd_velocity: 0.6
+    kp_attitude: 0.5
+    kd_attitude: 1.4
+    kp_yaw: 0.3
+    kd_yaw: 1.0
+    rotor_allocation_scan_points: 40
+    rotor_allocation_max_nfev: 30
+    target_coverage_radius_reference_m: 97.0
+    planner_mode: exact_target_finite_turn
+    low_altitude_seed_enabled: false
+    low_altitude_margin_above_Hmin_m: 5.0
+    low_altitude_cruise_altitude_m: 65.0
+    target_visit_tracking_tolerance_m: 3.0
+    auxiliary_turn_max_heading_step_rad: 0.45
+    auxiliary_turn_point_spacing_m: 35.0
+    auxiliary_turn_tangent_fraction: 0.25
+    auxiliary_turn_tangent_distance_max_m: 50.0
+    auxiliary_turn_bisector_weight: 0.5
+    auxiliary_turn_max_control_points_per_leg: 4
+    auxiliary_turn_interpolation_samples_per_leg: 81
+    route_candidate_count: 5
+    turn_penalty_weight_m_per_rad2: 45.0
+    curvature_speed_mode: local_profile
+    curvature_profile_samples: 2500
+    curvature_smoothing_window: 31
+    curvature_lateral_accel_max_m_s2: 3.0
+    tangential_accel_max_m_s2: 0.6
+    minimum_internal_speed_m_s: 0.75
+    desired_attitude_limit_fraction: 0.75
+    use_reference_attitude_derivative_feedforward: false
+    attitude_guard_fraction: 0.7
+    attitude_guard_kp: 8.0
+    attitude_guard_kd: 3.0
+    angular_accel_cmd_max_rad_s2: 1.5
+    max_feedback_accel_m_s2: 2.5
+    tilt_command_limit_fraction: 0.7
+    axial_speed_soft_limit_m_s: 5.5
+    axial_speed_brake_gain_s_inv: 1.2
+    terminal_hold_kp_multiplier: 1.0
+    terminal_hold_kd_multiplier: 1.0
+    terminal_hold_mode: quintic_bridge
+    terminal_bridge_min_duration_s: 5.0
+    terminal_bridge_max_duration_s: 8.0
+    terminal_bridge_design_brake_accel_m_s2: 1.0
+    terminal_hover_reserve_s: 6.0
+    terminal_hover_kp_s2: 0.08
+    terminal_hover_kd_s_inv: 2.2
+    terminal_velocity_latch_enabled: true
+    terminal_predictive_stop_enabled: true
+    terminal_predictive_stop_brake_accel_m_s2: 0.8
+    terminal_predictive_stop_target_radius_m: 1.8
+    terminal_predictive_stop_max_current_distance_m: 5.0
+    terminal_predictive_stop_max_speed_m_s: 3.2
+    terminal_predictive_stop_min_remaining_s: 5.0
+    terminal_velocity_latch_radius_m: 1.2
+    terminal_velocity_latch_max_speed_m_s: 2.8
+    terminal_velocity_latch_min_remaining_s: 3.0
+    terminal_velocity_latch_gain_s_inv: 0.55
+    terminal_velocity_latch_accel_max_m_s2: 0.9
+    terminal_velocity_latch_guard_radius_m: 2.7
+    terminal_velocity_latch_guard_kp_s2: 0.08
+    terminal_velocity_latch_guard_kd_s_inv: 0.8
+    terminal_velocity_latch_guard_accel_max_m_s2: 0.3
+    terminal_bridge_kp_s2: 0.35
+    terminal_bridge_kd_s_inv: 1.2
+    terminal_velocity_kill_threshold_m_s: 0.25
+    terminal_velocity_kill_gain_s_inv: 1.6
+    terminal_low_speed_kp_s2: 0.08
+    terminal_low_speed_kd_s_inv: 0.9
+    terminal_position_to_velocity_gain_s_inv: 0.4
+    terminal_desired_speed_max_m_s: 0.18
+    terminal_capture_near_radius_m: 1.5
+    terminal_far_desired_speed_max_m_s: 1.0
+    terminal_velocity_gain_s_inv: 1.8
+    terminal_brake_accel_m_s2: 1.0
+    terminal_position_repairable_m: 3.0
+    terminal_speed_repairable_m_s: 0.25
+    service_speed_zone_radius_m: 97.0
+    target_service_speed_m_s: -1.0
+    service_time_safety_factor: 1.0
+    service_time_margin_slots: 1
+    target_tracking_slow_radius_m: 5.0
+    target_tracking_transition_radius_m: 14.0
+    target_tracking_speed_m_s: 5.75
+    require_actual_target_hit_for_seed: false
+    target_capture_enabled: false
+    target_capture_prearm_s: 0.5
+    target_capture_activation_radius_m: 40.0
+    target_capture_radius_m: 1.5
+    target_capture_los_speed_m_s: 2.2
+    target_capture_position_gain_s_inv: 0.55
+    target_capture_brake_accel_m_s2: 1.2
+    target_capture_vertical_gain_s_inv: 0.25
+    target_capture_vertical_speed_max_m_s: 0.5
+    target_capture_timeout_s: 6.5
+    target_capture_velocity_gain_s_inv: 2.0
+    target_capture_release_advance_s: 0.25
+    terminal_reference_brake_distance_m: 45.0
+    terminal_reference_decel_m_s2: 0.8
+    terminal_settle_margin_s: 15.0
+    terminal_capture_window_s: 15.0
+    candidate_speed_scales:
+    - 1.0
+    - 0.98
+    - 0.96
+    dynamic_attempts_max: 5
+    select_best_feasible_candidate: false
+    phase1_horizontal_speed_cap_m_s: 8.5
+trajectory_validation:
+  pre_p1_endpoint_restoration_enabled: false
+  terminal_position_tol_m: 0.05
+  replay_position_consistency_tol_m: 0.2
+  require_each_target_sensing_opportunity: true
+  require_sensing_envelope_ge_task: true
+  regenerate_once_on_validation_failure: true
+overrides:
+  p1: {}
+  p2:
+    p2:
+      scales:
+      - 2000000.0
+      - 1000.0
+      - 1000.0
+      - 0.01
+      v25_regularization: full_grid
+      v25_expand_xy_trust: true
+      v25_xy_trust_initial_m: 2.0
+      v25_xy_trust_max_m: 5.0
+      v25_direction_diagnostics: true
+      v25_coarse_channel_groups:
+      - 18
+      - 18
+      - 18
+      - 18
+      v25_fine_channel_groups:
+      - 90
+      - 90
+      - 90
+      - 90
+      adaptive_state_trust_enabled: true
+      state_trust_initial_m: 1.0
+      state_trust_min_m: 0.05
+      state_trust_max_m: 2.0
+      v27_xy_min_m: 0.1
+      v27_independent_state_trust: true
+      v27_trust_warmstart: false
+      physical_state_trust_gate_enabled: true
+      repair_state_trust_enabled: true
+      terminal_speed_soc_enabled: true
+      repair_terminal_speed_enabled: true
+      terminal_speed_qp_inner_factor: 0.92
+      repair_isac_guard_enabled: true
+      repair_isac_guard_ratio: 0.85
+      repair_isac_margin_W: 0.0001
+      repair_abort_on_socp_infeasible: true
+      repair_max_iterations: 2
+      repair_robust_trigger_error_m: 3.5
+      repair_robust_damped_enabled: false
+      state_trust_isac_margin_shrink: 0.005
+      state_trust_isac_margin_expand: 0.02
+      path_hmin_guard_margin_m: 0.06
+  phase1: {}

@@ -1,0 +1,8 @@
+__pycache__/
+.pytest_cache/
+*.py[cod]
+.venv/
+venv/
+.DS_Store
+# Timestamped experiment outputs (keep results/README.md tracked)
+results/20*/
