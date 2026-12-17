@@ -162,7 +162,11 @@
     "dt_control": 1.0,
     "dt_integrate": 0.05,
     "clarabel_max_iter": 300,
-    "vertical_step_metric": {"lambda_v": 400.0, "lambda_a": 1600.0},
+    "vertical_step_schedule": [
+      {"start_round": 1, "lambda_v": 0.0, "lambda_a": 0.0},
+      {"start_round": 5, "lambda_v": 40.0, "lambda_a": 160.0},
+      {"start_round": 8, "lambda_v": 400.0, "lambda_a": 1600.0}
+    ],
     "exact_penalty_sqp": {
       "zeta_min": 1e-07,
       "zeta_max": 1.0,

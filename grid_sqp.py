@@ -15,14 +15,30 @@ def valid(rr):
             and s['rotor_max'] <= 640 and s['rotor_min'] >= .64)
 
 
+def vertical_weights(cfg, outer_round):
+    """Select by joint iteration, regardless of which P1 plan was retained."""
+    stages = cfg['p2']['vertical_step_schedule']
+    if outer_round < 0 or not stages or stages[0]['start_round'] != 1:
+        raise ValueError('P2 stages must begin at joint round 1')
+    selected = dict(lambda_v=0.0, lambda_a=0.0)
+    prev = 0
+    for stage in stages:
+        start = stage['start_round']
+        lv, la = float(stage['lambda_v']), float(stage['lambda_a'])
+        if type(start) is not int or start <= prev:
+            raise ValueError('Stage starts must be strictly increasing integers')
+        if not np.isfinite([lv, la]).all() or min(lv, la) < 0:
+            raise ValueError('Vertical step weights must be finite and nonnegative')
+        if outer_round >= start:
+            selected = dict(lambda_v=lv, lambda_a=la)
+        prev = start
+    return selected
+
+
 class GridSQP(SparseSQP):
     def _metric(self,h,g,mat,data):
         H, g, mat = self._timing_metric(h, g, mat, data)
-        weights = self.cfg['p2'].get('vertical_step_metric', {})
-        lv = float(weights.get('lambda_v', 0.0))
-        la = float(weights.get('lambda_a', 0.0))
-        if not np.isfinite([lv, la]).all() or min(lv, la) < 0:
-            raise ValueError('Vertical step weights must be finite and nonnegative')
+        lv, la = self.step_weights['lambda_v'], self.step_weights['lambda_a']
         if lv == la == 0:
             return H, g, mat
         # Physical delta-vz at nodes 1,...,M; exclude auxiliary time shifts.

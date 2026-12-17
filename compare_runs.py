@@ -1,4 +1,4 @@
-"""Compare two full runs with the same initial controls and evaluation grid."""
+"""Compare baseline, fixed and staged vertical step metrics on a common grid."""
 import argparse
 import json
 import os
@@ -8,7 +8,7 @@ import pandas as pd
 from scipy.signal import find_peaks
 
 from experiment import BASE, Experiment
-from round_plots import plt, STYLE, GREEN, ORANGE, GREY, MaxNLocator
+from round_plots import plt, STYLE, GREEN, ORANGE, BLUE, GREY, MaxNLocator
 
 
 def flight_metrics(rep, J=320):
@@ -17,9 +17,15 @@ def flight_metrics(rep, J=320):
     section=z[70*J:100*J+1]
     end=(np.maximum.accumulate(section)-section).argmax()
     start=section[:end+1].argmax()
+    window=z[80*J:90*J+1]
+    decline=np.maximum.accumulate(window)-window
+    low=decline.argmax()
+    high=window[:low+1].argmax()
     peaks, props = find_peaks(z, prominence=1e-5)
     maximum=props['prominences'].max(initial=0.)
     return dict(drop_m=section[start]-section[end], start_s=70+start/J, end_s=70+end/J,
+                drop_80_90_m=decline[low],high_s=80+high/J,low_s=80+low/J,
+                high_m=window[high],low_m=window[low],
                 max_peak_m=maximum, n_peaks_10cm=(props['prominences']>=.1).sum(),
                 peak_s=peaks[props['prominences'].argmax()]/J if len(peaks) else np.nan,
                 total_variation_m=np.abs(np.diff(z)).sum(), min_z_m=z.min(),
@@ -53,26 +59,61 @@ def evaluate(run):
             a=pd.read_csv(folder/'corrections.csv')
             cols.update(corrections=a.correction.iloc[-1],rank=a['rank'].iloc[-1],
                         before_audit_J=pd.read_csv(folder/'sqp.csv').E.min())
+        if 'lambda_v' in r:
+            cols.update(lambda_v=r.lambda_v,lambda_a=r.lambda_a)
         rows.append(cols)
         last=u
     return pd.DataFrame(rows),rep
 
 
+def plot_stages(run, rounds, times):
+    from beams import replay
+    last=int(rounds.iteration.iloc[-1])
+    if last < 8:
+        return
+    fig,(a,b)=plt.subplots(1,2,figsize=(12,4.65),gridspec_kw={'width_ratios':[1.4,1]})
+    fig.subplots_adjust(left=.077,right=.974,top=.76,bottom=.205,wspace=.26)
+    fig.text(.05,.91,'分阶段调整权重后的高度变化',fontsize=17,weight='bold')
+    fig.text(.05,.837,'第 1–4 轮不加权，第 5–7 轮使用 (40, 160)，第 8 轮起使用 (400, 1600)。图中均为联合优化实际保留的轨迹。',color=GREY)
+    window=(times>=78)&(times<=92)
+    a.axvspan(80,90,color='#85b2bb',alpha=.13,lw=0)
+    for i,col in {4:ORANGE,7:BLUE,8:'#88629b',last:GREEN}.items():
+        z=replay(np.load(run.p2(i)/'U.npy'),320).fine[window,2]
+        a.plot(times[window],(z-60)*100,color=col,lw=2,label=f'第 {i} 轮')
+    a.set(xlim=(78,92),xlabel='时间 (s)',ylabel='相对 60 m 下限的高度 (cm)')
+    a.legend(ncol=2,fontsize=9,frameon=True,edgecolor='none',loc='best')
+    select=rounds[rounds.iteration>=4]
+    b.axvspan(4.5,7.5,color='#85b2bb',alpha=.13,lw=0)
+    for k,col,label in [('max_peak_m',GREY,'全程最大峰突出度'),('drop_80_90_m',GREEN,'80–90 s 最大回落')]:
+        b.plot(select.iteration,select[k]*100,lw=2,color=col,marker='o',ms=4,label=label)
+    b.set(xlabel='交替轮次',ylabel='高度差 (cm)',ylim=(0,select[['max_peak_m','drop_80_90_m']].max().max()*110))
+    b.xaxis.set_major_locator(MaxNLocator(integer=True))
+    b.legend(fontsize=9,frameon=True,edgecolor='none',loc='best')
+    for ax in (a,b):
+        ax.set_axisbelow(True)
+        ax.grid(color='#dee8ef',lw=.72)
+    fig.text(.05,.03,'左图阴影为 80–90 s，右图阴影为中等权重阶段。最大回落只计算区间内从高点到随后低点的高度差。',color=GREY,fontsize=9)
+    fig.savefig(run.analysis/'stages.png',dpi=150)
+    plt.close(fig)
+
+
 @plt.rc_context(STYLE)
-def compare(new,old):
-    assert np.array_equal(np.load(new.p2(0)/'U.npy'),np.load(old.p2(0)/'U.npy'))
-    assert (new.config/'P1_effective.yaml').read_bytes()==(old.config/'P1_effective.yaml').read_bytes()
-    cfg=json.loads((new.config/'P2_effective.json').read_text('utf8'))
-    w=cfg['p2'].pop('vertical_step_metric')
-    assert cfg==json.loads((old.config/'P2_effective.json').read_text('utf8'))
-    assert (old.p1(0)/'checked/p1_plan_best.csv').read_bytes()==(new.p1(0)/'checked/p1_plan_best.csv').read_bytes()
+def compare(new,old,fixed):
+    baseline=json.loads((old.config/'P2_effective.json').read_text('utf8'))
+    for run,key in [(new,'vertical_step_schedule'),(fixed,'vertical_step_metric')]:
+        assert np.array_equal(np.load(run.p2(0)/'U.npy'),np.load(old.p2(0)/'U.npy'))
+        assert (run.config/'P1_effective.yaml').read_bytes()==(old.config/'P1_effective.yaml').read_bytes()
+        cfg=json.loads((run.config/'P2_effective.json').read_text('utf8'))
+        cfg['p2'].pop(key)
+        assert cfg==baseline
+        assert (old.p1(0)/'checked/p1_plan_best.csv').read_bytes()==(run.p1(0)/'checked/p1_plan_best.csv').read_bytes()
     dest=new.analysis
     fig,axes=plt.subplots(2,2,figsize=(12,8.2))
     fig.subplots_adjust(left=.082,right=.967,top=.822,bottom=.115,wspace=.23,hspace=.46)
-    fig.text(.055,.94,'垂直速度增量对联合优化的影响',fontsize=18,weight='bold')
-    fig.text(.055,.893,f'同一初始控制与随机种子，两组均从第 0 轮训练 P1。新增权重为 {w["lambda_v"]:g} 和 {w["lambda_a"]:g}，其余配置相同。',color=GREY)
+    fig.text(.055,.94,'垂直速度增量权重对联合优化的影响',fontsize=18,weight='bold')
+    fig.text(.055,.893,'连续版 2 不加权，连续版 3 全程固定权重，连续版 4 在第 5 和第 8 轮提高权重。三组使用相同的初始控制与随机种子。',color=GREY)
     a,b,c,d=axes.flat
-    for ax,title in zip(axes.flat,['局部高度与回落','全程高度','水平飞行轨迹','保留方案的联合目标']):
+    for ax,title in zip(axes.flat,['局部高度与 80–90 s 最大回落','全程高度','水平飞行轨迹','保留方案的联合目标']):
         ax.set_title(title,loc='left',fontsize=12,weight='bold',pad=10)
         ax.grid(color='#dee8ef',lw=.72)
         ax.set_axisbelow(True)
@@ -86,23 +127,26 @@ def compare(new,old):
     summary=[]
     t=np.arange(180*320+1)/320
     tracks={'time_s':t}
-    for name,run,col in [('连续版 2',old,ORANGE),('连续版 3',new,GREEN)]:
+    for version,run,col in [(2,old,ORANGE),(3,fixed,BLUE),(4,new,GREEN)]:
+        name=f'连续版 {version}'
         rounds,rr=evaluate(run)
-        rounds.to_csv(dest/('rounds.csv' if run==new else 'rounds_v2.csv'),index=False)
+        if run==new:
+            plot_stages(run,rounds,t)
+        rounds.to_csv(dest/('rounds.csv' if run==new else f'rounds_v{version}.csv'),index=False)
         last=rounds.iloc[-1]
         summary.append(dict(version=name,**last.to_dict()))
-        label=f'{name}   {last.drop_m:.3f} m'
+        label=f'{name}   {last.drop_80_90_m:.3f} m'
         x=rr.fine
-        tracks['v3_height_m' if run==new else 'v2_height_m']=x[:,2]
+        tracks[f'v{version}_height_m']=x[:,2]
         window=(t>=70)&(t<=100)
         a.plot(t[window],x[window,2],color=col,lw=2.1,label=label)
-        if last.drop_m>1.e-4:
-            ii=np.rint([last.start_s*320,last.end_s*320]).astype(int)
+        if last.drop_80_90_m>1.e-4:
+            ii=np.rint([last.high_s*320,last.low_s*320]).astype(int)
             a.scatter(t[ii],x[ii,2],color=col,s=25,zorder=4)
         b.plot(t,x[:,2],color=col,lw=1.9,label=name)
         local=(t>=45)&(t<=65)
         zoom.plot(t[local],x[local,2],color=col,lw=1.6)
-        if run==new:
+        if 45<=last.peak_s<=65:
             j=int(round(last.peak_s*320))
             zoom.scatter(t[j],x[j,2],color=col,s=17,zorder=4)
         c.plot(x[:,0],x[:,1],color=col,lw=2,label=f'{name}   {last.xy_length_m:.1f} m')
@@ -114,7 +158,7 @@ def compare(new,old):
     d.xaxis.set_major_locator(MaxNLocator(integer=True))
     for ax in (a,c,d):
         ax.legend(loc='best',fontsize=9,frameon=True,facecolor='white',edgecolor='none')
-    fig.text(.053,.02,'高度用 3.125 ms 步长回放，回落取 70–100 s 内从高点到随后低点的最大高度差。曲线止于各自实际停止轮次。',color=GREY,fontsize=9)
+    fig.text(.053,.02,'高度用 3.125 ms 步长回放，圆点标记 80–90 s 内最大回落的起止点。联合目标越低越好。曲线止于各自实际停止轮次。',color=GREY,fontsize=9)
     fig.savefig(dest/'comparison.png',dpi=165)
     plt.close(fig)
     pd.DataFrame(tracks).to_csv(dest/'heights.csv',index=False)
@@ -127,6 +171,7 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('run',type=Path)
     parser.add_argument('--v2',type=Path,default=BASE.parent/'V35_GPT_continuous_2/result_continuous_k5_70Mbit/20261217_094926')
+    parser.add_argument('--v3',type=Path,default=BASE.parent/'V35_GPT_continuous_3/result_continuous_k5_70Mbit/20261217_142422')
     args=parser.parse_args()
     os.environ['CT_RUN_DIR']=str(args.run.resolve())
-    compare(Experiment(args.run.resolve()),Experiment(args.v2.resolve()))
+    compare(Experiment(args.run.resolve()),Experiment(args.v2.resolve()),Experiment(args.v3.resolve()))

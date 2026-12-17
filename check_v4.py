@@ -7,6 +7,10 @@ os.environ['CT_RUN_DIR'] = str(Path(sys.argv[1]).resolve())
 from solver import Whole, grid, paths, replay, np, pd, sp, valid
 
 
+def expected_weights(i):
+    return (0., 0.) if i < 5 else ((40., 160.) if i < 8 else (400., 1600.))
+
+
 def check_penalty():
     # A feasible trajectory alone would leave all link derivatives zero.
     sol = Whole(paths.p1(0)/'checked')
@@ -40,19 +44,24 @@ def check_penalty():
     assert abs(fd) > 1e-6
     np.testing.assert_allclose(dg[idx,a], fd, rtol=.005)
     n = 16*sol.M+1
-    H, g, mat = sol._metric(np.ones(n), np.zeros(n), sp.eye(n), d0)
-    assert H.shape == (n+sol.M-1,)*2 and mat.shape == (n,len(g))
     # Evaluate the added metric on physical node increments and verify
     # that linear costs, timing auxiliaries and constraints are unchanged.
     H0,g0,M0=sol._timing_metric(np.ones(n),np.zeros(n),sp.eye(n),d0)
-    assert (M0-mat).nnz==0 and np.array_equal(g0,g)
-    weights=sol.cfg['p2']['vertical_step_metric']
-    for y in np.random.default_rng(2026).normal(size=(3,len(g))):
-        v=sol.xs[5]*y[5:12*sol.M:12]
+    for i in [0,1,4,5,7,8,25]:
+        sol=Whole(paths.p1(0)/'checked',outer_round=i)
+        lv,la=expected_weights(i)
+        assert sol.step_weights == dict(lambda_v=lv,lambda_a=la)
+        H,g,mat=sol._metric(np.ones(n),np.zeros(n),sp.eye(n),d0)
+        assert H.shape == (n+sol.M-1,)*2 and mat.shape == (n,len(g))
+        assert (M0-mat).nnz==0 and np.array_equal(g0,g)
         delta=H-H0
-        actual=y@(delta+delta.T-sp.diags(delta.diagonal()))@y
-        expected=weights['lambda_v']*(v@v)+weights['lambda_a']*np.sum(np.diff(v)**2)
-        np.testing.assert_allclose(actual,expected,rtol=1.e-12)
+        if not lv and not la:
+            assert delta.nnz == 0
+        for y in np.random.default_rng(2026).normal(size=(3,len(g))):
+            v=sol.xs[5]*y[5:12*sol.M:12]
+            actual=y@(delta+delta.T-sp.diags(delta.diagonal()))@y
+            expected=lv*(v@v)+la*np.sum(np.diff(v)**2)
+            np.testing.assert_allclose(actual,expected,rtol=1.e-12)
     # The top-left block now contains first-difference cross terms.
     ht = H[:n,n:].toarray()
     R = H[n:,n:].toarray()
@@ -68,12 +77,15 @@ def check_rounds():
     assert (np.diff(history.J) <= 1e-12).all()
     for i, row in history.iterrows():
         folder = paths.p2(i)
+        assert (row.lambda_v,row.lambda_a)==expected_weights(i)
         grids = pd.read_csv(folder/'grids.csv')
         np.testing.assert_allclose(grids.dt, 1/np.array([20,40,80,160,320]))
         assert grids.err.max() <= .05 and grids.speed.max() <= .1
         assert grids.height.min() >= 60-1e-6
         assert grids[['c_db','s_db']].min().min() >= 10*np.log10(1-1e-6)
         if i:
+            sqp=pd.read_csv(folder/'sqp.csv')
+            assert len(sqp) and (sqp[['lambda_v','lambda_a']].values==expected_weights(i)).all()
             final = pd.read_csv(folder/'corrections.csv').tail(5)
             assert len(final) == 5 and final.passed.all()
             np.testing.assert_allclose(final.dt, grids.dt)

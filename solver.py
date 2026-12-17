@@ -2,14 +2,15 @@
 from continuous import *
 import clarabel
 from p2.sparse_sqp import feedback
-from grid_sqp import GridSQP, valid
+from grid_sqp import GridSQP, valid, vertical_weights
 from p2.controls import grad_u_to_grad_r,r_to_u,u_to_r
 from copy import deepcopy
 
 class Whole(GridSQP):
     speed_fraction=.98
-    def __init__(self,d):
+    def __init__(self,d,outer_round=0):
         super().__init__(cfg,d/'p1_plan_best.csv')
+        self.step_weights=vertical_weights(cfg,outer_round)
         self.links=link_args(self.isac)
         self.svc=self.plan.Ecpu+self.plan.E_RF_J
         c=deepcopy(cfg)
@@ -144,7 +145,7 @@ class Whole(GridSQP):
                         U,z=uu,y[-1];accepted=alpha
                         archive.append((rr.Eprop,U))
                         break
-                hist.append(dict(mu=mu,it=it,alpha=accepted,zeta=z,E=archive[-1][0],trust=trust))
+                hist.append(dict(mu=mu,it=it,alpha=accepted,zeta=z,E=archive[-1][0],trust=trust,**self.step_weights))
                 trust=np.clip(trust*(1.35 if accepted>=.5 else .5),.01,1.5)
                 if (not accepted and trust<=.01) or (accepted and abs(step[-1])<.005):break
             print('P2',mu,len(archive)-1,archive[-1][0],flush=True)
