@@ -1,6 +1,13 @@
 > **GitHub 代码版**　此分支只提供程序、场景配置和说明。请在项目根目录自建 `data/`，训练前放入本地的 `original.csv`，备用路线需要 `alt.csv`，仅回放旧实验时需要 `reference.zip`。这些文件和训练结果均未随代码上传。
 
-# 五目标连续时间通感算联合优化
+# 五目标连续时间通感算联合优化 · V35_GPT_continuous_2
+
+## 本版改动
+
+1. 链路违约代价、辅助变量偏导中的链路部分和连续协态源项统一按任务时长取时间平均。前向梯形权重为 `dt/T`，每时隙两端各乘 0.5。反向 RK4 的链路权重为 `1/(zeta*T)`。硬约束与 SINR 门限保持原尺度。
+2. `grid_sqp.py` 恢复旧版稀疏 SQP 的轨迹切向调整。缩放后的水平位置、水平速度和滚转俯仰步长权重分别乘以 0.55、0.65、0.75。内部时间偏移仅用于构造二次度量，两端偏移为零，时隙和控制时长保持不变。
+3. 每轮将比输入更省电的候选按能耗排序，优先尝试第 1、2、4、7 个、中间和最后一个，去重后各最多校正 6 次。用 50、25、12.5 ms 网格的终点位置和速度灵敏度修正同一组开环控制，同时保护低高度节点，以及主网格上每时隙每条临界链路的最小裕度点。若仍未通过，继续检查其他未经校正的候选和原输入。所有返回方案均须通过这三组网格以及 6.25、3.125 ms 网格的全部活跃链路、飞行和能量检查。
+4. 沿用 continuous 的 P1、原始路线、信赖域、终速 QP 系数 0.98 和初始链路缓冲 0.004。校正时的终速目标至多为限值的 95%。不增加高度或航程目标。
 
 本目录可以单独复制到其他位置运行。当前场景为 5 个目标，每目标 70 Mbit，任务时长 180 s，调度时隙与控制段均为 1 s，阵列为 3×3，电池预算为 70 kJ。采样维度、阵列和门限等常量也用于算法和验收代码，改变场景时需同步调整，单改配置文件可能导致结果不一致。
 
@@ -47,7 +54,7 @@ result_continuous_k5_70Mbit/
 指定 `--resume` 才会继续训练。将下面的示例路径替换为已有实验目录。续跑和出图均读取该目录的配置快照。
 
 ```powershell
-$run = './result_continuous_k5_70Mbit/20261216_103552'
+$run = './result_continuous_k5_70Mbit/20261217_094926'
 & $py -B -u run.py train --resume $run
 & $py -B -u run.py report --run-dir $run
 ```
@@ -66,7 +73,23 @@ $run = './result_continuous_k5_70Mbit/20261216_103552'
 
 ## 查看结果
 
-在时间戳目录中查看 `joint_P1_P2/joint_history.csv`、`analysis/audit.csv` 和 `analysis/refined.csv`。其中 `joint_history.csv` 的 E 为推进能耗，RF 和 CPU 为两项服务能耗，单位均为 J，T 为平均完成时间，单位为 s。参考实验在第 15 轮首次达到保留的最优目标，第 20 轮停止，联合目标约为 0.656260，推进能耗约为 46.560 kJ，平均完成时间为 102.2 s。
+在时间戳目录中查看 `joint_P1_P2/joint_history.csv`、`analysis/audit.csv` 和 `analysis/refined.csv`。其中 E 为推进能耗，RF 和 CPU 为两项服务能耗，单位均为 J，T 为平均完成时间，单位为 s。`replay` 使用上一版的历史记录，仅供复核。运行本版求解器请使用 `train`。
+
+| 每轮目录 | 内容 |
+| --- | --- |
+| `P1/iter_XX/` | PPO 更新回报、按回合的移动平均回报和可行率三张图 |
+| `P2/iter_XX/` | `height_compare.png`、`trajectory2d_compare.png`、`speed_compare.png`、`power_compare.png`、`position_deviation.png`。比较初始轨迹、本轮输入和 P2 候选，重合的初始输入省略。功率按每秒能耗差计算 |
+| `P2/iter_XX/corrections.csv` | 自第 1 轮起，每次校正的各步长复核记录。rank 从 0 开始，correction 为校正次数，comm 和 sense 为相对门限的线性裕度。最后五行为所选候选 |
+| `joint_P1_P2/iter_XX/` | 截至本轮的候选及保留目标、保留目标、推进与总能耗、射频能耗四张图。上级目录也保存最新版本 |
+
+新实验完成后可在本目录执行以下命令。第二条命令需要同级目录中保留旧版与上一连续版的原始路线历史结果，可用 `--old`、`--v1` 指定各自时间戳目录。
+
+```powershell
+& $py -B check_v2.py $run
+& $py -B compare_runs.py $run
+```
+
+`check_v2.py` 在内存中临时提升链路门限以检验非零梯度，检查切向度量正定性、各轮网格和图表。`compare_runs.py` 生成 `analysis/rounds.csv`、`analysis/comparison.csv` 和 `analysis/comparison.png`。
 
 | 文件 | 内容 |
 | --- | --- |

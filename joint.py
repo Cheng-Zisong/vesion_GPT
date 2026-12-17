@@ -93,4 +93,6 @@ def main():
         pd.DataFrame(records).to_csv(temporary,index=False)
         temporary.replace(history)
         print('AO',records[-1],flush=True)
+        from round_plots import render_round
+        render_round(paths, pd.DataFrame(records), i)
 if __name__=='__main__':main()

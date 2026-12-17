@@ -1,16 +1,12 @@
 """Whole-slot SQP. K=5; Delta=Delta_u=1. V35 sparse QP extended with local in-slot rows."""
 from continuous import *
 import clarabel
-from p2.sparse_sqp import SparseSQP,feedback
+from p2.sparse_sqp import feedback
+from grid_sqp import GridSQP, valid
 from p2.controls import grad_u_to_grad_r,r_to_u,u_to_r
 from copy import deepcopy
 
-def valid(rr):
-    s=rr.stats
-    return (s['terminal_pos_error']<=.05 and s['terminal_speed']<=.1 and s['alt_min']>=60-1e-6
-          and max(s['roll_abs_max'],s['pitch_abs_max'])<=1 and s['rotor_max']<=640 and s['rotor_min']>=.64)
-
-class Whole(SparseSQP):
+class Whole(GridSQP):
     speed_fraction=.98
     def __init__(self,d):
         super().__init__(cfg,d/'p1_plan_best.csv')
@@ -34,7 +30,8 @@ class Whole(SparseSQP):
         rr,path,ar=self.integ.run_forward_cont(U,eta_p=eta,H_ref=60.)
         G,H=grid(rr.fine,self.integ.sub,self.links)
         P=np.maximum(1-G-eta,0.)
-        weights=np.ones(self.integ.sub+1)/self.integ.sub
+        T_tot = self.M * self.integ.sub * self.integ.dt
+        weights = np.full(self.integ.sub+1, self.integ.dt / T_tot)
         weights[[0,-1]]*=.5
         link=(P**2).sum((0,2))@weights
         ar+=P.sum((0,2))@weights
@@ -152,9 +149,4 @@ class Whole(SparseSQP):
                 if (not accepted and trust<=.01) or (accepted and abs(step[-1])<.005):break
             print('P2',mu,len(archive)-1,archive[-1][0],flush=True)
         pd.DataFrame(hist).to_csv(d/'sqp.csv',index=False)
-        for energy,uu in sorted(archive,key=lambda a:a[0]):
-            for J in (20,40,80,160,320):
-                rr=replay(uu,J)
-                if not valid(rr) or grid(rr.fine,J,self.links)[0].min()<1-1e-6:break
-            else:return uu
-        raise ValueError('no audited candidate')
+        return self._select(archive,d)

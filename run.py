@@ -81,6 +81,9 @@ def main():
         joint.main()
     if not exp.history.is_file():
         parser.error(f"No history found in {exp.root}. Run train first.")
+    if args.action != "replay":
+        from round_plots import render_history
+        render_history(exp, refresh=args.action == "report")
     for name in ("verify", "refine", "plots", "profiles"):
         print(f"Running {name} ...", flush=True)
         runpy.run_path(str(ROOT / (name + ".py")), run_name="__main__")

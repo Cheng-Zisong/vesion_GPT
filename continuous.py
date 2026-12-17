@@ -85,7 +85,8 @@ def integrate_backward_cont_adjoint_nb(
     sharing the same BEMT/rigid-body Jacobian evaluations at no extra BEMT cost.
     """
     T_tot = float(M_total * sub) * dt
-    sc2 = 2.0 * a_weight / T_tot
+    link_weight = a_weight / T_tot
+    sc2 = 2.0 * link_weight
     inv_Href = 1.0 / H_ref
     inv_phi = 1.0 / phi_max
     inv_theta = 1.0 / theta_max
@@ -129,7 +130,7 @@ def integrate_backward_cont_adjoint_nb(
         if rc != 0:
             return rc
         _safety_grad_nb(fine[j_end], Hmin, inv_Href, phi_max, inv_phi, theta_max, inv_theta, eta_p, sc2, gL_r)
-        add_source(fine[j_end],m,links,eta_p,a_weight,gL_r)
+        add_source(fine[j_end],m,links,eta_p,link_weight,gL_r)
 
         for s in range(sub - 1, -1, -1):
             j0 = m * sub + s
@@ -146,7 +147,7 @@ def integrate_backward_cont_adjoint_nb(
             if rc != 0:
                 return rc
             _safety_grad_nb(x0, Hmin, inv_Href, phi_max, inv_phi, theta_max, inv_theta, eta_p, sc2, gL_l)
-            add_source(x0,m,links,eta_p,a_weight,gL_l)
+            add_source(x0,m,links,eta_p,link_weight,gL_l)
 
             for i in range(13):
                 x_mid[i] = 0.5 * (x0[i] + x1[i]) + h8 * (f_l[i] - f_r[i])
@@ -160,7 +161,7 @@ def integrate_backward_cont_adjoint_nb(
             if rc != 0:
                 return rc
             _safety_grad_nb(x_mid, Hmin, inv_Href, phi_max, inv_phi, theta_max, inv_theta, eta_p, sc2, gL_m)
-            add_source(x_mid,m,links,eta_p,a_weight,gL_m)
+            add_source(x_mid,m,links,eta_p,link_weight,gL_m)
 
             # Backward RK4 step for 13-D adjoint vector lam
             for i in range(13):
