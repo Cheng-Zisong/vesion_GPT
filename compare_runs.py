@@ -1,5 +1,6 @@
-"""Compare one V2 run to the two historical original-route runs without modifying them."""
+"""Compare two full runs with the same initial controls and evaluation grid."""
 import argparse
+import json
 import os
 from pathlib import Path
 import numpy as np
@@ -7,109 +8,125 @@ import pandas as pd
 from scipy.signal import find_peaks
 
 from experiment import BASE, Experiment
-from round_plots import plt, STYLE, BLUE, GREEN, ORANGE, GREY, MaxNLocator
+from round_plots import plt, STYLE, GREEN, ORANGE, GREY, MaxNLocator
 
 
-def metrics(x):
-    z = x[:, 2]
-    peaks, props = find_peaks(z, prominence=.1)
-    return dict(xy_length_m=np.linalg.norm(np.diff(x[:,:2],axis=0),axis=1).sum(),
-                altitude_TV_m=np.abs(np.diff(z)).sum(), peaks_gt_10cm=len(peaks),
-                height_min_m=z.min(), mean_height_m=z.mean(),
-                peak_prominence_m=props['prominences'].max(initial=0),
-                speed_max_mps=np.linalg.norm(x[:,3:6],axis=1).max(),
-                power_max_W=np.diff(x[:,12]).max())
+def flight_metrics(rep, J=320):
+    x=rep.fine
+    z=x[:,2]
+    section=z[70*J:100*J+1]
+    end=(np.maximum.accumulate(section)-section).argmax()
+    start=section[:end+1].argmax()
+    peaks, props = find_peaks(z, prominence=1e-5)
+    maximum=props['prominences'].max(initial=0.)
+    return dict(drop_m=section[start]-section[end], start_s=70+start/J, end_s=70+end/J,
+                max_peak_m=maximum, n_peaks_10cm=(props['prominences']>=.1).sum(),
+                peak_s=peaks[props['prominences'].argmax()]/J if len(peaks) else np.nan,
+                total_variation_m=np.abs(np.diff(z)).sum(), min_z_m=z.min(),
+                max_z_m=z.max(), avg_z_m=z.mean(),
+                xy_length_m=np.linalg.norm(np.diff(rep.boundary[:,:2],axis=0),axis=1).sum(),
+                max_speed=np.linalg.norm(x[:,3:6],axis=1).max(), peak_W=np.diff(x[:,12]).max()*J)
 
 
-def rounds(exp, h):
+def evaluate(run):
     from beams import replay
-    rows = []
-    last = None
-    for i, rec in h.iterrows():
-        d = exp.p2(i)
-        U = np.load(d/'U.npy')
-        x = replay(U).boundary
-        g = pd.read_csv(d/'grids.csv')
-        item = dict(iteration=i, choice=rec.choice, changed=last is not None and not np.array_equal(last,U),
-                    J=rec.J, E_J=rec.E, RF_J=rec.RF, CPU_J=rec.CPU, time_s=rec['T'],
-                    worst_pos_cm=100*g.err.max(), min_c_db=g.c_db.min(), min_s_db=g.s_db.min(),
-                    **metrics(x))
+    history=pd.read_csv(run.history)
+    rows=[]
+    last=None
+    for i,r in history.iterrows():
+        folder=run.p2(i)
+        u=np.load(folder/'U.npy')
+        changed=last is not None and not np.array_equal(u,last)
+        if i==0 or changed:
+            rep=replay(u,320)
+            metrics=flight_metrics(rep)
+        summary=json.loads((run.p1(i)/'p1b_training_summary.json').read_text('utf8'))
+        assert summary['updates_completed']==(100 if i else 200) and summary['seed']==2026+i
+        assert summary['episodes_per_update']==32
+        g=pd.read_csv(folder/'grids.csv')
+        assert abs(rep.Eprop-g.E.iloc[-1])<1e-5
+        cols=dict(iteration=i,choice=r.choice,plan=r.plan,changed=changed,
+                  objective=r.J,prop_J=r.E,total_J=r.E+r.RF+r.CPU,RF_J=r.RF,CPU_J=r.CPU,
+                  completion_s=r['T'],max_pos_cm=100*g.err.max(),min_comm_dB=g.c_db.min(),
+                  min_sense_dB=g.s_db.min(),**metrics)
         if i:
-            corr = pd.read_csv(d/'corrections.csv')
-            item.update(sqp_best_Joules=pd.read_csv(d/'sqp.csv').E.min(),
-                        candidate_Joules=corr.E.iloc[-5], selected_rank=int(corr['rank'].iloc[-1]),
-                        correction_steps=int(corr.correction.iloc[-1]), attempts=len(corr[['rank','correction']].drop_duplicates()))
-        rows.append(item)
-        last = U
-    pd.DataFrame(rows).to_csv(exp.analysis/'rounds.csv', index=False)
+            a=pd.read_csv(folder/'corrections.csv')
+            cols.update(corrections=a.correction.iloc[-1],rank=a['rank'].iloc[-1],
+                        before_audit_J=pd.read_csv(folder/'sqp.csv').E.min())
+        rows.append(cols)
+        last=u
+    return pd.DataFrame(rows),rep
 
 
 @plt.rc_context(STYLE)
-def compare(exp, v1, old):
-    from solver import Whole, grid, replay, controls
-    h = pd.read_csv(exp.history)
-    rounds(exp,h)
-    before = pd.read_csv(v1.history)
-    start = np.load(exp.p2(0)/'U.npy')
-    assert np.array_equal(start, np.load(v1.p2(0)/'U.npy'))
-    assert np.array_equal(start, controls(old.p2(0)/'p2_final_controls.csv'))
-    old_h = pd.read_csv(old.history)
-    old_x = replay(controls(old.final/'p2_final_controls.csv'))
-    old_g = grid(old_x.fine,20,Whole(old.final).links)[0]
-    bad = (old_g.min(axis=1) < 1-1e-6).sum(axis=0)
-    assert abs(old_x.Eprop-old_h.iloc[-1].E_prop_J)<1e-5
-    fig, axes = plt.subplots(2,2,figsize=(12,8.6))
-    fig.subplots_adjust(left=.085, right=.97, top=.82, bottom=.103, wspace=.24, hspace=.42)
-    fig.text(.058,.938,'相同初始控制下的三组联合优化',fontsize=19,weight='bold')
-    fig.text(.058,.892,f'五目标，每目标 70 Mbit，任务时长 180 s。旧版仅约束时隙初，按 50 ms 网格回放有 {bad[0]} 个通信时隙和 {bad[1]} 个感知时隙违约。',color=GREY)
-    a,b,c,d = axes.flat
-    for ax,title in zip(axes.flat,['水平轨迹','飞行高度','推进能耗','联合目标']):
-        ax.set_title(title,loc='left',pad=10,weight='bold',fontsize=12)
-        ax.grid(color='#e2eaf0',lw=.75)
+def compare(new,old):
+    assert np.array_equal(np.load(new.p2(0)/'U.npy'),np.load(old.p2(0)/'U.npy'))
+    assert (new.config/'P1_effective.yaml').read_bytes()==(old.config/'P1_effective.yaml').read_bytes()
+    cfg=json.loads((new.config/'P2_effective.json').read_text('utf8'))
+    w=cfg['p2'].pop('vertical_step_metric')
+    assert cfg==json.loads((old.config/'P2_effective.json').read_text('utf8'))
+    assert (old.p1(0)/'checked/p1_plan_best.csv').read_bytes()==(new.p1(0)/'checked/p1_plan_best.csv').read_bytes()
+    dest=new.analysis
+    fig,axes=plt.subplots(2,2,figsize=(12,8.2))
+    fig.subplots_adjust(left=.082,right=.967,top=.822,bottom=.115,wspace=.23,hspace=.46)
+    fig.text(.055,.94,'垂直速度增量对联合优化的影响',fontsize=18,weight='bold')
+    fig.text(.055,.893,f'同一初始控制与随机种子，两组均从第 0 轮训练 P1。新增权重为 {w["lambda_v"]:g} 和 {w["lambda_a"]:g}，其余配置相同。',color=GREY)
+    a,b,c,d=axes.flat
+    for ax,title in zip(axes.flat,['局部高度与回落','全程高度','水平飞行轨迹','保留方案的联合目标']):
+        ax.set_title(title,loc='left',fontsize=12,weight='bold',pad=10)
+        ax.grid(color='#dee8ef',lw=.72)
         ax.set_axisbelow(True)
-    cases = [
-        ('旧版（时隙初）', GREY, '--', old_x.boundary, old_h.outer_iter, old_h.E_prop_J, old_h.incumbent_joint_J,
-         old_h.avg_completion_time_s, old_h.E_total_J),
-        *[(name,col,'-',replay(np.load(run.p2(len(df)-1)/'U.npy')).boundary, df['round'], df.E, df.J, df['T'], df.E+df.CPU+df.RF)
-          for name,col,run,df in [('连续版',ORANGE,v1,before),('连续版 2',GREEN,exp,h)]]]
-    summary = []
-    for label,color,ls,x,idx,e,j,t,etotal in cases:
-        style = dict(color=color,label=label,ls=ls,lw=2.0)
-        a.plot(x[:,0],x[:,1], **style)
-        b.plot(x[:,2],**style)
-        c.plot(idx,e/1000,marker='o',ms=3.6,**style)
-        d.plot(idx,j,marker='o',ms=3.6,**style)
-        summary.append(dict(case=label, rounds=idx.iloc[-1], J=j.iloc[-1], E_prop_J=e.iloc[-1],
-                            total_J=etotal.iloc[-1], T_s=t.iloc[-1], **metrics(x)))
-    a.set(xlabel='x (m)', ylabel='y (m)', aspect='equal', anchor='W')
-    zoom = fig.add_axes([.349, .58, .12, .18])
-    zoom.set_title('局部高度 (m)', fontsize=10, pad=7)
-    for _, color, ls, x, *_ in cases:
-        zoom.plot(np.arange(70,101), x[70:101,2], ls, color=color, lw=1.65)
-    zoom.set(xlim=(70,100),xticks=[70,80,90,100],xlabel='时间 (s)')
+    a.axvspan(80,90,color='#85b2bb',alpha=.13,lw=0)
+    b.axvspan(70,100,color='#85b2bb',alpha=.13,lw=0)
+    zoom=b.inset_axes([.23,.43,.50,.42])
+    zoom.set_title('53 s 附近高度 (m)',fontsize=9,pad=4)
+    zoom.set_xlim(45,65)
     zoom.tick_params(labelsize=8)
-    zoom.grid(color='#e2eaf0',lw=.7)
-    a.legend(frameon=False,fontsize=9,loc='upper left')
-    b.set(xlabel='时间 (s)',ylabel='高度 (m)',xlim=(0,180))
-    b.set_xticks(range(0,181,30))
-    c.set(xlabel='交替轮次',ylabel='能耗 (kJ)')
+    zoom.grid(color='#dee8ef',lw=.6)
+    summary=[]
+    t=np.arange(180*320+1)/320
+    tracks={'time_s':t}
+    for name,run,col in [('连续版 2',old,ORANGE),('连续版 3',new,GREEN)]:
+        rounds,rr=evaluate(run)
+        rounds.to_csv(dest/('rounds.csv' if run==new else 'rounds_v2.csv'),index=False)
+        last=rounds.iloc[-1]
+        summary.append(dict(version=name,**last.to_dict()))
+        label=f'{name}   {last.drop_m:.3f} m'
+        x=rr.fine
+        tracks['v3_height_m' if run==new else 'v2_height_m']=x[:,2]
+        window=(t>=70)&(t<=100)
+        a.plot(t[window],x[window,2],color=col,lw=2.1,label=label)
+        if last.drop_m>1.e-4:
+            ii=np.rint([last.start_s*320,last.end_s*320]).astype(int)
+            a.scatter(t[ii],x[ii,2],color=col,s=25,zorder=4)
+        b.plot(t,x[:,2],color=col,lw=1.9,label=name)
+        local=(t>=45)&(t<=65)
+        zoom.plot(t[local],x[local,2],color=col,lw=1.6)
+        if run==new:
+            j=int(round(last.peak_s*320))
+            zoom.scatter(t[j],x[j,2],color=col,s=17,zorder=4)
+        c.plot(x[:,0],x[:,1],color=col,lw=2,label=f'{name}   {last.xy_length_m:.1f} m')
+        d.plot(rounds.iteration,rounds.objective,color=col,marker='o',ms=4,lw=1.8,label=f'{name}   {last.objective:.6f}')
+    a.set(xlim=(70,100),xlabel='时间 (s)',ylabel='高度 (m)')
+    b.set(xlim=(0,180),xticks=np.arange(0,181,30),xlabel='时间 (s)',ylabel='高度 (m)')
+    c.set(aspect='equal',xlabel='x (m)',ylabel='y (m)')
     d.set(xlabel='交替轮次',ylabel='联合目标 J')
-    for ax in (c,d):
-        ax.xaxis.set_major_locator(MaxNLocator(integer=True))
-    d.legend(frameon=False,fontsize=9)
-    fig.text(.06,.018,'各曲线按实际轮数绘制。水平航程与高度变化按 1 s 边界状态计算，旧版曲线从第 1 轮开始。',color=GREY,fontsize=9)
-    fig.savefig(exp.analysis/'comparison.png',dpi=180)
+    d.xaxis.set_major_locator(MaxNLocator(integer=True))
+    for ax in (a,c,d):
+        ax.legend(loc='best',fontsize=9,frameon=True,facecolor='white',edgecolor='none')
+    fig.text(.053,.02,'高度用 3.125 ms 步长回放，回落取 70–100 s 内从高点到随后低点的最大高度差。曲线止于各自实际停止轮次。',color=GREY,fontsize=9)
+    fig.savefig(dest/'comparison.png',dpi=165)
     plt.close(fig)
-    data=pd.DataFrame(summary)
-    data.to_csv(exp.analysis/'comparison.csv',index=False,encoding='utf-8-sig')
-    print(data.to_string(index=False))
+    pd.DataFrame(tracks).to_csv(dest/'heights.csv',index=False)
+    df=pd.DataFrame(summary)
+    df.to_csv(dest/'comparison.csv',index=False,encoding='utf-8-sig')
+    print(df.T.to_string())
 
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('run',type=Path)
-    parser.add_argument('--v1',type=Path,default=BASE.parent/'V35_GPT_continuous/result_continuous_k5_70Mbit/20261216_104157')
-    parser.add_argument('--old',type=Path,default=BASE.parent/'V35_GPT/result_sparse_v2_k5_70Mbit/20261213_232653')
+    parser.add_argument('--v2',type=Path,default=BASE.parent/'V35_GPT_continuous_2/result_continuous_k5_70Mbit/20261217_094926')
     args=parser.parse_args()
     os.environ['CT_RUN_DIR']=str(args.run.resolve())
-    compare(Experiment(args.run.resolve()),Experiment(args.v1.resolve()),Experiment(args.old.resolve()))
+    compare(Experiment(args.run.resolve()),Experiment(args.v2.resolve()))

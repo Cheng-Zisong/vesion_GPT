@@ -17,6 +17,22 @@ def valid(rr):
 
 class GridSQP(SparseSQP):
     def _metric(self,h,g,mat,data):
+        H, g, mat = self._timing_metric(h, g, mat, data)
+        weights = self.cfg['p2'].get('vertical_step_metric', {})
+        lv = float(weights.get('lambda_v', 0.0))
+        la = float(weights.get('lambda_a', 0.0))
+        if not np.isfinite([lv, la]).all() or min(lv, la) < 0:
+            raise ValueError('Vertical step weights must be finite and nonnegative')
+        if lv == la == 0:
+            return H, g, mat
+        # Physical delta-vz at nodes 1,...,M; exclude auxiliary time shifts.
+        t = np.arange(self.M)
+        V = sp.csr_matrix((np.full(self.M, self.xs[5]), (t, 12*t+5)), shape=(self.M, len(g)))
+        D = V[1:] - V[:-1]
+        P = lv * (V.T @ V) + la * (D.T @ D)
+        return H + sp.triu(P, format='csc'), g, mat
+
+    def _timing_metric(self,h,g,mat,data):
         # Auxiliary time shifts in seconds. Only the step metric changes, not
         # the physical time grid, controls, fixed schedule, or the merit function.
         m = self.M

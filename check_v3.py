@@ -42,12 +42,24 @@ def check_penalty():
     n = 16*sol.M+1
     H, g, mat = sol._metric(np.ones(n), np.zeros(n), sp.eye(n), d0)
     assert H.shape == (n+sol.M-1,)*2 and mat.shape == (n,len(g))
-    # Check the Schur complement after eliminating the step increments.
+    # Evaluate the added metric on physical node increments and verify
+    # that linear costs, timing auxiliaries and constraints are unchanged.
+    H0,g0,M0=sol._timing_metric(np.ones(n),np.zeros(n),sp.eye(n),d0)
+    assert (M0-mat).nnz==0 and np.array_equal(g0,g)
+    weights=sol.cfg['p2']['vertical_step_metric']
+    for y in np.random.default_rng(2026).normal(size=(3,len(g))):
+        v=sol.xs[5]*y[5:12*sol.M:12]
+        delta=H-H0
+        actual=y@(delta+delta.T-sp.diags(delta.diagonal()))@y
+        expected=weights['lambda_v']*(v@v)+weights['lambda_a']*np.sum(np.diff(v)**2)
+        np.testing.assert_allclose(actual,expected,rtol=1.e-12)
+    # The top-left block now contains first-difference cross terms.
     ht = H[:n,n:].toarray()
     R = H[n:,n:].toarray()
-    R = R + np.triu(R,1).T - ht.T @ (ht / H.diagonal()[:n,None])
+    step = H[:n,:n] + sp.triu(H[:n,:n],1).T
+    R = R + np.triu(R,1).T - ht.T @ sp.linalg.splu(step.tocsc()).solve(ht)
     np.linalg.cholesky(R)
-    print('Time average, auxiliary derivative and timing metric OK')
+    print('Time average, auxiliary derivative, timing and vertical step metrics OK')
 
 
 def check_rounds():
