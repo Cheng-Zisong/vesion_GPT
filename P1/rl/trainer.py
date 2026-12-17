@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import argparse
 import csv
 import json
 import math
@@ -20,7 +19,6 @@ from mec.queues import HybridMECEnv
 from rl.model import HybridActorCritic
 from rl.ppo import PPOTrainer
 from rl.rollout import collect_rollout_batch
-from utils.run_paths import latest_run_dir
 
 
 def set_seed(seed: int) -> None:
@@ -139,13 +137,11 @@ def train(project_root: Path, *, updates: int | None = None,
           trajectory_path: Path | None = None, metrics_path: Path | None = None,
           results_dir: Path | None = None) -> dict:
     project_root = Path(project_root)
-    config_path = config_path or (project_root / "config/baseline_k3.yaml")
-    if not config_path.is_absolute():
-        config_path = project_root / config_path
-    trajectory_path = trajectory_path or (project_root / "data/trajectory_at_scheduler_grid.csv")
-    if not trajectory_path.is_absolute():
-        trajectory_path = project_root / trajectory_path
-
+    config_path = project_root / config_path if config_path else project_root.parent / "config/P1_effective.yaml"
+    if table_path is None:
+        raise ValueError("Pass the SOCP table created by beams.table.")
+    table_path = project_root / table_path
+    trajectory_path = project_root / trajectory_path if trajectory_path else table_path.with_name("input_trajectory.csv")
     if resume_from is not None and not resume_from.is_absolute():
         resume_from = project_root / resume_from
     if warm_start_from is not None and not warm_start_from.is_absolute():
@@ -155,21 +151,11 @@ def train(project_root: Path, *, updates: int | None = None,
     if metrics_path is not None and not metrics_path.is_absolute():
         metrics_path = project_root / metrics_path
 
-    if table_path is None:
-        if resume_from is not None and (resume_from.parent.parent / "socp_table.npz").exists():
-            table_path = resume_from.parent.parent / "socp_table.npz"
-        else:
-            table_path = latest_run_dir(project_root, "socp_table.npz") / "socp_table.npz"
-    elif not table_path.is_absolute():
-        table_path = project_root / table_path
-
-    # By default, keep all artifacts from one experiment in the same
-    # results/<timestamp>/ directory as its SOCP table.
     if results_dir is None:
         results_dir = table_path.parent
     elif not results_dir.is_absolute():
         results_dir = project_root / results_dir
-    raw = yaml.safe_load(config_path.read_text())
+    raw = yaml.safe_load(config_path.read_text(encoding="utf-8"))
     p = raw["ppo"]
     n_updates = int(updates if updates is not None else p["initial_updates"])
     batch_size = int(episodes_per_update if episodes_per_update is not None else p["episodes_per_update"])
@@ -227,7 +213,7 @@ def train(project_root: Path, *, updates: int | None = None,
         "policy_weights_loaded_from_checkpoint": bool(warm_start_from is not None),
         "round_rng_seed": run_seed,
         "rng_reseeded_for_round": bool(resume_from is None),
-        "qos_policy": "fixed_base_qos_minimum_power",
+        "qos_policy": "margined_socp_base_rate_v32",
         "empty_queue_communication_mask": True,
     })
     manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
@@ -265,7 +251,7 @@ def train(project_root: Path, *, updates: int | None = None,
                 recent_returns.append(float(old["episode_return_mean"]))
         plan_json = results_dir / "p1_plan_best.json"
         if plan_json.exists():
-            old_best = json.loads(plan_json.read_text())
+            old_best = json.loads(plan_json.read_text(encoding="utf-8"))
             best_j = float(old_best["raw_joint_cost"])
             best_plan_found = True
         print(f"[P1-B] full resume after update {start_update-1}", flush=True)
@@ -509,7 +495,7 @@ def train(project_root: Path, *, updates: int | None = None,
         "trajectory_path": str(trajectory_path),
         "metrics_path": None if metrics_path is None else str(metrics_path),
         "results_dir": str(results_dir),
-        "qos_policy": "fixed_base_qos_minimum_power",
+        "qos_policy": "margined_socp_base_rate_v32",
         "observation_dim": obs_dim,
         "deterministic_communication_capacity_utilization": float(deterministic_metrics["communication_capacity_utilization"][0]),
         "deterministic_sensing_service_utilization": float(deterministic_metrics["sensing_service_utilization"][0]),
@@ -521,34 +507,3 @@ def train(project_root: Path, *, updates: int | None = None,
     print("[P1-B] training complete", json.dumps(final, ensure_ascii=False), flush=True)
     return final
 
-
-def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
-    parser.add_argument("--updates", type=int, default=None)
-    parser.add_argument("--episodes-per-update", type=int, default=None)
-    parser.add_argument("--seed", type=int, default=None)
-    parser.add_argument("--device", choices=["auto", "cpu", "cuda"], default="auto")
-    init_group = parser.add_mutually_exclusive_group()
-    init_group.add_argument("--resume-from", type=Path, default=None,
-                            help="Full interrupted-run resume: restore model, optimizer and RNG state.")
-    init_group.add_argument("--warm-start-from", type=Path, default=None,
-                            help="Policy-only warm start: load model weights only; reset optimizer and RNG for this run.")
-    parser.add_argument("--config", type=Path, default=None)
-    parser.add_argument("--table", type=Path, default=None)
-    parser.add_argument("--trajectory", type=Path, default=None)
-    parser.add_argument("--metrics", type=Path, default=None,
-                        help="Trajectory metrics JSON containing propulsion_energy_J.")
-    parser.add_argument("--results-dir", type=Path, default=None)
-    args = parser.parse_args()
-    train(args.root, updates=args.updates,
-          episodes_per_update=args.episodes_per_update,
-          seed=args.seed, device=args.device, resume_from=args.resume_from,
-          warm_start_from=args.warm_start_from,
-          config_path=args.config, table_path=args.table,
-          trajectory_path=args.trajectory, metrics_path=args.metrics,
-          results_dir=args.results_dir)
-
-
-if __name__ == "__main__":
-    main()

@@ -6,7 +6,6 @@ import json
 import numpy as np
 import yaml
 
-from utils.run_paths import latest_run_dir
 
 from .service_mapping import (
     local_service_cap,
@@ -54,24 +53,12 @@ class HybridMECEnv:
         self.root = Path(project_root)
         self.batch_size = int(batch_size)
 
-        def resolve(path: str | Path | None, default: Path) -> Path:
-            p = default if path is None else Path(path)
-            return p if p.is_absolute() else self.root / p
-
-        self.config_path = resolve(config_path, Path("config/baseline_k3.yaml"))
         if table_path is None:
-            try:
-                default_table = latest_run_dir(self.root, "socp_table.npz") / "socp_table.npz"
-            except FileNotFoundError as exc:
-                raise FileNotFoundError(
-                    "No timestamped SOCP table was found. Run scripts/build_socp_table.py first, "
-                    "or pass table_path explicitly."
-                ) from exc
-            self.table_path = default_table
-        else:
-            self.table_path = resolve(table_path, Path("socp_table.npz"))
-        self.trajectory_path = resolve(trajectory_path, Path("data/trajectory_at_scheduler_grid.csv"))
-        self.raw = yaml.safe_load(self.config_path.read_text())
+            raise ValueError("Pass the SOCP table created by beams.table.")
+        self.table_path = self.root / table_path
+        self.config_path = self.root / config_path if config_path else self.root.parent / "config/P1_effective.yaml"
+        self.trajectory_path = self.root / trajectory_path if trajectory_path else self.table_path.with_name("input_trajectory.csv")
+        self.raw = yaml.safe_load(self.config_path.read_text(encoding="utf-8"))
         sc, mec, ppo = self.raw["scenario"], self.raw["mec"], self.raw["ppo"]
         self.K = int(sc["K"])
         self.N = int(sc["N"])
@@ -111,7 +98,7 @@ class HybridMECEnv:
             }:
                 raise ValueError(
                     "Selected SOCP table is not the final base-QoS schema. "
-                    "Rebuild it with scripts/build_socp_table.py before training."
+                    "Rebuild it with beams.table before training."
                 )
         expected_feature_dim = self.K + 3
         if self.table_features_raw.shape != (self.N, 2 * (self.K + 1), expected_feature_dim):
@@ -121,26 +108,21 @@ class HybridMECEnv:
                 "Old xi_max/xi_hat tables are intentionally incompatible."
             )
 
-        if metrics_path is None:
-            resolved_metrics_path = self.root / "docs/source/phase12_initial_trajectory_metrics.json"
-            if not resolved_metrics_path.exists():
-                resolved_metrics_path = self.root.parent / "UAV_ISAC_MEC_HPPO_Phase12/results/initial_trajectory_metrics.json"
-        else:
-            resolved_metrics_path = resolve(metrics_path, Path("docs/source/phase12_initial_trajectory_metrics.json"))
-        self.metrics_path = resolved_metrics_path
-        metrics = json.loads(self.metrics_path.read_text())
+        self.metrics_path = self.root / metrics_path if metrics_path else self.table_path.with_name("input_trajectory_metrics.json")
+        metrics = json.loads(self.metrics_path.read_text(encoding="utf-8"))
         self.E_prop = float(metrics["propulsion_energy_J"])
         self.E_rem0 = self.Emax - self.E_prop
         if self.E_rem0 <= 0.0:
             raise ValueError("The fixed trajectory propulsion energy already exceeds Emax")
 
         self.n_actions_isac = 2 * (self.K + 1)
-        self._build_geometry_features(z)
+        z.close()
+        self._build_geometry_features()
         self._build_action_features()
         self.state: EpisodeBatchState | None = None
         self.n = 0
 
-    def _build_geometry_features(self, table_npz) -> None:
+    def _build_geometry_features(self) -> None:
         from isac.config import ISACConfig
         from isac.trajectory import load_scheduler_trajectory
         from isac.channel import build_isac_channels

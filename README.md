@@ -1,43 +1,78 @@
-# V35 — 控制参数化 + 精确罚函数 + 连续时间协态（SINR节点跳跃）+ SQP 无人机 ISAC-MEC 联合优化
+> **GitHub 代码版**　此分支只提供程序、场景配置和说明。请在项目根目录自建 `data/`，训练前放入本地的 `original.csv`，备用路线需要 `alt.csv`，仅回放旧实验时需要 `reference.zip`。这些文件和训练结果均未随代码上传。
 
-## P2 修订版
+# 五目标连续时间通感算联合优化
 
-仓库包含复现用的两份初始控制、摘要图表与测试。完整训练输出、模型权重和历史回放目录未上传。建议先运行 python -m pip install -r requirements_joint.txt numba。
+本目录可以单独复制到其他位置运行。当前场景为 5 个目标，每目标 70 Mbit，任务时长 180 s，调度时隙与控制段均为 1 s，阵列为 3×3，电池预算为 70 kJ。采样维度、阵列和门限等常量也用于算法和验收代码，改变场景时需同步调整，单改配置文件可能导致结果不一致。
 
-本次五网格校正版通过 `--p2-solver sparse_sqp_v2` 启用。保留原有 `sparse_sqp` 和默认求解器，两个版本可单独复现。参见 [新版方法与运行命令](P2稀疏SQP五网格校正.md) 和 [两组完整实验](result_sparse_v2_k5_70Mbit/20261213_232653/analysis/实验小结.md)。
+## 新建实验
 
-联合入口默认仍是原来的 `trust_region_sqp`。与论文 `UAV_ISAC_MEC_HPPO_SQP_checked.tex` 配套的新增路径是 `sparse_sqp`，使用时隙初采样、连续协态、辅助变量联合更新、线性约束稀疏 QP、反馈回放及双网格复核。P1 仍使用 SOCP。下文 V35 原说明涉及其他分支，尤其“末时隙并入终端”仅适用于时隙末采样。详见 [核查报告与复现实验](P2核查与复现实验.md)。
-
-```powershell
-python run_joint_v35.py --p2-solver sparse_sqp --global-config config/global_k5_h80_70Mbit.yaml --output-root result_sparse_k5
-```
-
-本目录对应修订后论文（`论文/V2/UAV_ISAC_MEC_HPPO_SQP.tex`），在 V34 的基础上保留 P0 联合优化目标、P1 的 SOCP 查表与 Hybrid PPO、13 维 BEMT 动力学、混合约束转录及外层 AO，将 P2 的梯度引擎升级为**连续时间协态微分方程 + 逐时隙 SINR 节点跳跃（Continuous-Time Adjoint with SINR Node Jumps）**（同时保留段级离散协态 `adjoint` 与前向状态灵敏度 `forward` 作为离线对照基线）。
-
-## 核心改动（对比 `V34`）
-
-1. **连续时间协态积分核与节点跳跃（`P2/p2/_numba_flight.py` & `P2/p2/flight.py`）**
-   - 新增 `integrate_forward_cont_nb` 与 `integrate_backward_cont_adjoint_nb`（Numba 加速），以及 `Integrator.run_forward_cont` 与 `Integrator.run_backward_cont_adjoint`（含纯 Python 对等回退）。
-   - 前向积分以细步长 RK4 推进 13 维刚体--BEMT 状态并保存所有细步节点状态 `fine`（无需传播 $13\times 4M$ 灵敏度矩阵 $S(t)$）；反向积分利用段内三次 Hermite 中点重构 $x(t)$，沿 $-\dot\lambda = A_{\mathrm f}^{\mathrm T}(t)\lambda + \nabla_x L(x,\varsigma)$ 反向 RK4 积分 13 维协态（可同步携带显式终端约束 4 列协态 $\Lambda(t)$），在每个调度节点叠加固定波束 SINR 节点代价跳跃 $\lambda(t_m^-) = \lambda(t_m^+) + \mathbf b_m$（其中终端条件 $\lambda(T^-) = \nabla_x \Phi_T + \mathbf b_M$ 包含末时隙 SINR 与总能量/终端罚项），并沿物理正向一致积分控制段梯度 $\mathbf g_m = \int_{t_{m-1}}^{t_m} \mathbf B_{\mathrm f}^{\mathrm T}(t)\lambda(t)\,\mathrm dt$。
-   - 保留 `run_with_safety_penalty_adjoint`（离散协态）与 `run_with_safety_penalty`（前向灵敏度）用于梯度收敛校验与对照。
-
-2. **精确罚函数 + 连续协态 + SQP 求解器（`P2/p2/exact_penalty_sqp.py`）**
-   - `PenaltyParams` 与 `ExactPenaltyEvaluator` / `P2ExactPenaltySQP` 默认启用 `grad_mode="continuous_adjoint"`，同时支持 `grad_mode="adjoint"` 与 `grad_mode="forward"`。
-   - 保持辅助变量解析导数 $\partial_\varsigma Q_{\mu_p}$、归一化旋翼转速平方映射 $r_{j,m}\in[10^{-6},1]$、渐进衰减垂直速度/控制变化率正则、同点评估缓存、独立原始约束复核与最优可行解回退机制不变。
-
-3. **全面验证套件（`tests_v35/test_v35_discrete_adjoint_sqp.py`）**
-   - 覆盖 Numba 与纯 Python 回退一致性、单节点 SINR 跳跃因果性、光滑/带安全约束折点场景的步长收敛（$\Delta t_{\mathrm{int}}\in\{0.05,0.025,0.0125\}\text{ s}$）、连续/离散协态与中心差分交叉校验、端到端 SQP（显式/惩罚终端约束模式）与 `run_joint_v35.py --dry-run` 集成测试。
-
-## 快速运行
+在本目录打开 PowerShell。本机的 Python 3.9 环境可直接运行以下命令。首次运行需等待 Numba 编译。新环境可用 `python -m pip install -r requirements.txt` 安装依赖。绘图默认使用微软雅黑，核验需要启用 Python 断言。
 
 ```powershell
-# 1. 运行 V35 全套验证测试（含连续协态与离散协态/前向灵敏度对照）
-python -m pytest tests_v35\test_v35_discrete_adjoint_sqp.py -v
-
-# 2. 启动 V35 三目标高负载场景（K=3, H=80m, D=80Mbit）两块交替联合优化
-python run_joint_v35.py --global-config config\global_k3_h80_80Mbit.yaml
-
-# 3. 单独运行 P2 Exact Penalty + Continuous Adjoint + SQP
-python P2\run_p2.py --solver exact_penalty_sqp
+$py = 'D:/Anaconda/envs/my_pytorch/python.exe'
+& $py -B -u run.py train
 ```
 
+每次执行 `train` 或 `replay` 都会创建时间戳目录，终端会显示完整路径。同一秒多次启动会自动追加 `_01`、`_02` 等后缀。训练完成后自动核验并出图。
+
+| 命令 | 用途 | 时间戳目录的上级文件夹 |
+| --- | --- | --- |
+| `& $py -B -u run.py train` | 使用 `data/original.csv` 从头训练 | `result_continuous_k5_70Mbit/` |
+| `& $py -B -u run.py train --route alt` | 使用 `data/alt.csv` 从头训练 | `result_continuous_alt_k5_70Mbit/` |
+| `& $py -B -u run.py replay` | 回放 `data/reference.zip` 中第 0 至 20 轮的记录并出图 | `result_continuous_replay_k5_70Mbit/` |
+
+以原始路线为例，目录结构如下。
+
+```text
+result_continuous_k5_70Mbit/
+└── 20261216_103552/
+    ├── config/               P1、P2 配置和本次初始控制
+    ├── P1/
+    │   ├── iter_00/          初始波束表、PPO 模型、训练记录和服务计划
+    │   └── iter_01/          第 1 轮重训练结果，含 checked/ 下的复核计划
+    ├── P2/
+    │   ├── iter_00/          初始控制、轨迹和网格核验
+    │   └── iter_01/          第 1 轮 SQP 记录、控制、轨迹和网格核验
+    ├── joint_P1_P2/
+    │   ├── run_manifest.json
+    │   ├── joint_history.csv
+    │   └── incumbent/        核验后导出的联合方案
+    └── analysis/             核验表、联合优化图和飞行曲线
+```
+
+在新训练的 `P2/iter_XX/` 中，`trial.npy`、`p2_final_controls.csv` 和 `p2_final_trajectory.csv` 对应 P2 提出的候选方案，第 0 轮的两个 CSV 记录初始控制和轨迹。联合优化可能保留上一轮方案，实际采用的控制和核验结果见 `U.npy`、`grids.csv`。配套的 P1 计划见 `joint_history.csv` 中的 `plan` 列，路径相对于时间戳目录，可能指向较早轮次。回放包只保存复核所需的输入，没有训练权重和未采用的候选方案。
+
+## 续跑与重新出图
+
+指定 `--resume` 才会继续训练。将下面的示例路径替换为已有实验目录。续跑和出图均读取该目录的配置快照。
+
+```powershell
+$run = './result_continuous_k5_70Mbit/20261216_103552'
+& $py -B -u run.py train --resume $run
+& $py -B -u run.py report --run-dir $run
+```
+
+- 单独执行 `run.py report` 会刷新原始路线最近写入联合历史的实验报告，可追加 `--route alt` 选择备用路线。报告不启动训练。
+- 续跑从最后完成的交替轮次恢复，未完成的 PPO 训练可能从该轮开头重做。不要同时向同一个时间戳目录写入。回放目录仅支持出图。
+- 暂停的旧版实验可用 `& $py -B -u run.py train --resume ./results/original` 接续。程序将已完成的轮次复制到新时间戳目录，保留原目录，并使用导入时的本地配置。此后请指定新的时间戳目录续跑。`results/alt` 同理。
+
+## 代码与算法
+
+- `beams.py` 和 `P1/` 负责时隙内固定波束设计、信道特征、队列与混合 PPO。SOCP 从左右端点和中点开始，再按 21 点网格补充约束。设计裕度初始为 2.5 dB，必要时回退，通信和感知基础门限保持在 −2 dB 和 −3 dB。
+- `continuous.py`、`solver.py` 和 `P2/p2/` 负责 13 维飞行动力学、连续链路罚项及协态积分、控制梯度和稀疏 SQP。链路梯度在时隙内随路径梯度进入反向积分。主网格步长为 50 ms，每个时隙采用 21 个点并包含两端，右端点沿用本时隙波束。
+- `joint.py` 对临界波束进行复核，比较保留方案、沿用计划的轨迹更新和重新训练方案。首次训练 200 次更新，后续每轮 100 次，每次 32 个回合，种子为 2026 加轮次。连续 5 轮相对改善不足 0.0001 或达到第 25 轮时停止。
+- `verify.py` 复算双侧队列、任务完成量、功率、容量、能耗及飞行约束。`refine.py` 对第 3 轮及末轮进行额外加密与插值搜索。数值检查覆盖多组网格，无法严格证明采样点之间的每一时刻都满足门限。
+- `config/` 保存本场景的 P1、P2 参数。`plots.py` 和 `profiles.py` 从实际迭代历史读取结果。
+
+## 查看结果
+
+在时间戳目录中查看 `joint_P1_P2/joint_history.csv`、`analysis/audit.csv` 和 `analysis/refined.csv`。其中 `joint_history.csv` 的 E 为推进能耗，RF 和 CPU 为两项服务能耗，单位均为 J，T 为平均完成时间，单位为 s。参考实验在第 15 轮首次达到保留的最优目标，第 20 轮停止，联合目标约为 0.656260，推进能耗约为 46.560 kJ，平均完成时间为 102.2 s。
+
+| 文件 | 内容 |
+| --- | --- |
+| `analysis/results.png`、`analysis/results.pdf` | 联合目标、推进能耗、完成时间、水平轨迹与链路裕度 |
+| `analysis/profiles/flight.png`、`analysis/profiles/rf.png` | 推进功率、速度、高度及射频功率 |
+| `analysis/profiles/profiles.csv`、`analysis/profiles/profiles.pdf` | 曲线数据与合并图 |
+| `joint_P1_P2/incumbent/controls.csv`、`joint_P1_P2/incumbent/plan.csv`、`joint_P1_P2/incumbent/plan.npz` | 配套使用的控制、调度计划及复数波束 |
+| `joint_P1_P2/incumbent/trajectory.csv`、`joint_P1_P2/incumbent/targets.csv` | 边界状态、各目标采集与完成情况 |
+| `joint_P1_P2/incumbent/slots.csv`、`joint_P1_P2/incumbent/margins.csv`、`joint_P1_P2/incumbent/grids.csv` | 逐时隙 SINR、相对门限的裕度及多步长复核 |

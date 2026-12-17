@@ -1,30 +1,10 @@
-# Python / pytest / IDE
+results/
+result_continuous_*/
+.cache/
 __pycache__/
-*.py[cod]
-*$py.class
-*.nbc
-*.nbi
-.pytest_cache/
-.idea/
-.venv/
-venv/
-.DS_Store
-Thumbs.db
+*.pyc
 
-# Simulation outputs & caches (do not commit generated runs or trajectory caches)
-result/
-result_*/
-initial_trajectory_cache/
-initial_trajectory_cache_*/
-P1/results/20*/
-P2/result/
-P2/results/
-Phase12/results/
-logs/
-*.log
+data/
 *.pt
 *.pth
-
-Phase12/cache/
-p2_check/
-pytest-cache-files-*/
+*.log

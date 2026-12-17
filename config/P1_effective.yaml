@@ -1,0 +1,125 @@
+scenario:
+  K: 5
+  T_s: 180.0
+  delta_s: 1.0
+  N: 180
+  area_xy_m:
+  - 600.0
+  - 600.0
+  q0_m:
+  - 50.0
+  - 50.0
+  - 80.0
+  qe_m:
+  - 550.0
+  - 550.0
+  - 80.0
+  bs_m:
+  - 300.0
+  - 400.0
+  - 0.0
+  targets_m:
+  - - 150.0
+    - 330.0
+    - 0.0
+  - - 300.0
+    - 120.0
+    - 0.0
+  - - 470.0
+    - 360.0
+    - 0.0
+  - - 90.0
+    - 240.0
+    - 0.0
+  - - 565.0
+    - 440.0
+    - 0.0
+  D_bits:
+  - 70000000.0
+  - 70000000.0
+  - 70000000.0
+  - 70000000.0
+  - 70000000.0
+  nu_cycles_per_bit:
+  - 1000.0
+  - 1000.0
+  - 1000.0
+  - 1000.0
+  - 1000.0
+  Emax_J: 70000.0
+  mu_E: 0.9
+  mu_T: 0.1
+isac:
+  fc_Hz: 28000000000.0
+  Bc_Hz: 10000000.0
+  Bs_Hz: 10000000.0
+  Mt: 9
+  Mr: 9
+  upa_tx:
+  - 3
+  - 3
+  upa_rx:
+  - 3
+  - 3
+  element_spacing_lambda: 0.5
+  Gt_element_linear: 1.0
+  Gr_element_linear: 1.0
+  Gb_linear: 1.0
+  pathloss_exp_comm: 2.0
+  d0_m: 1.0
+  rcs_m2:
+  - 2.0
+  - 2.0
+  - 2.0
+  - 2.0
+  - 2.0
+  T0_K: 290.0
+  Pmax_W: 1.0
+  gamma_c_base_dB: -2.0
+  gamma_s_base_dB: -3.0
+  reserve_fraction: 0.0
+  radar_duty: 0.1
+  radar_pulse_s: 1.0e-07
+  zeta_r: 120.0
+  sinr_margin_db: 0.0
+  robust_angle_deg: 0.0
+mec:
+  FU_Hz: 1000000000.0
+  FB_Hz: 10000000000.0
+  kappa_U: 1.0e-28
+socp:
+  solver: CLARABEL
+  verbose: false
+ppo:
+  hidden:
+  - 256
+  - 256
+  activation: tanh
+  gamma: 1.0
+  gae_lambda: 0.99
+  clip_eps: 0.2
+  lr: 0.0001
+  update_epochs: 4
+  minibatch_size: 512
+  episodes_per_update: 32
+  value_coef: 0.5
+  entropy_coef: 0.01
+  max_grad_norm: 0.5
+  target_kl: 0.01
+  initial_updates: 200
+  warmstart_updates_after_p2: 100
+  terminal_fail_penalty: 5.0
+  terminal_deficit_weight: 2.0
+  feasibility_tol: 1.0e-06
+  seed: 2026
+  torch_num_threads: 1
+  checkpoint_every_updates: 25
+observation_normalization:
+  q_ref_m:
+  - 300.0
+  - 300.0
+  - 100.0
+  q_scale_m:
+  - 300.0
+  - 300.0
+  - 100.0
