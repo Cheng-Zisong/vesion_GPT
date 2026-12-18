@@ -15,24 +15,27 @@ def valid(rr):
             and s['rotor_max'] <= 640 and s['rotor_min'] >= .64)
 
 
-def vertical_weights(cfg, outer_round):
-    """Select by joint iteration, regardless of which P1 plan was retained."""
-    stages = cfg['p2']['vertical_step_schedule']
-    if outer_round < 0 or not stages or stages[0]['start_round'] != 1:
-        raise ValueError('P2 stages must begin at joint round 1')
-    selected = dict(lambda_v=0.0, lambda_a=0.0)
-    prev = 0
-    for stage in stages:
-        start = stage['start_round']
-        lv, la = float(stage['lambda_v']), float(stage['lambda_a'])
-        if type(start) is not int or start <= prev:
-            raise ValueError('Stage starts must be strictly increasing integers')
-        if not np.isfinite([lv, la]).all() or min(lv, la) < 0:
-            raise ValueError('Vertical step weights must be finite and nonnegative')
-        if outer_round >= start:
-            selected = dict(lambda_v=lv, lambda_a=la)
-        prev = start
-    return selected
+def vertical_weights(cfg, records):
+    """Use only completed AO rounds. The last row stores the filter state."""
+    p = cfg['p2']['vertical_step_adaptive']
+    low, high, beta = p['eta_low'], p['eta_high'], p['smoothing']
+    lv, la = p['lambda_v_max'], p['lambda_a_max']
+    if not (np.isfinite([low, high, beta, lv, la]).all() and
+            0 < low < high and 0 < beta <= 1 and min(lv, la) >= 0):
+        raise ValueError('Invalid adaptive weight parameters')
+    eta, target, scale = None, 0., 0.
+    if len(records) >= 2:
+        before, after = records[-2]['J'], records[-1]['J']
+        previous = records[-1]['weight_scale']
+        if not (np.isfinite([before, after, previous]).all() and
+                0 < after <= before and 0 <= previous <= 1):
+            raise ValueError('Invalid joint history for adaptive weight update')
+        eta = float((before - after) / before)
+        # A zero improvement requests maximum damping. Smooth both rises and falls.
+        target = float(np.log(high / np.clip(eta, low, high)) / np.log(high / low))
+        scale = float((1 - beta) * previous + beta * target)
+    return dict(eta_prev=eta, weight_target=target, weight_scale=scale,
+                lambda_v=lv*scale, lambda_a=la*scale)
 
 
 class GridSQP(SparseSQP):

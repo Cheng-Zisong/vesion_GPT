@@ -1,20 +1,18 @@
 > **GitHub 代码版**　此分支只提供程序、场景配置和说明。请在项目根目录自建 `data/`，训练前放入本地的 `original.csv`，备用路线需要 `alt.csv`，仅回放旧实验时需要 `reference.zip`。这些文件和训练结果均未随代码上传。
 
-# 五目标连续时间通感算联合优化 · V35_GPT_continuous_4
+# 五目标连续时间通感算联合优化 · V35_GPT_continuous_5
 
-## 分阶段调整垂直速度增量权重
+## 自适应调整垂直速度增量权重
 
 在连续版 2 原有的 SQP 切向度量之外，对第 1 至 180 秒的垂直速度增量和相邻增量之差增加二次项。令 `v[m] = δvz[m]` 为恢复物理单位后的增量（m/s）。新增项为 `0.5 λv Σ v[m]² + 0.5 λa Σ (v[m+1]−v[m])²`。它作用于每次 QP 求解的搜索方向，原能耗和完成时间目标、链路约束、回溯及校正程序保持不变。该方法不保证最终高度单调。
 
-权重在 `config/P2_effective.json` 的 `p2.vertical_step_schedule` 中设置。每个阶段的 `start_round` 包含该轮。第 0 轮只初始化 P1。后续按联合优化外层轮次选取权重，与当前沿用的 P1 计划来自哪一轮无关。
+权重在 `config/P2_effective.json` 的 `p2.vertical_step_adaptive` 中设置。第 0 轮初始化 P1，第 1 轮 P2 从零权重开始。第 r 轮（r ≥ 2）只使用已完成的联合历史，按以下顺序计算。
 
-| 外层轮次 | λv | λa | 目的 |
-| --- | ---: | ---: | --- |
-| 1–4 | 0 | 0 | 沿用连续版 2 的搜索度量，允许轨迹大幅调整 |
-| 5–7 | 40 | 160 | 适度限制垂直速度增量及其相邻差分 |
-| 8 至结束 | 400 | 1600 | 采用连续版 3 的固定权重 |
+1. 上轮相对改善量 η = (J[r−2] − J[r−1]) / J[r−2]。
+2. 将 η 限制到 [0.0001, 0.02] 得到 e，目标比例 q = ln(0.02 / e) / ln(200)。上轮改善在 2% 及以上时 q 为 0，在原停止判据的 0.01% 及以下时 q 为 1。
+3. 平滑比例 s[r] = 0.5 s[r−1] + 0.5 q，取 λv = 400 s[r]、λa = 1600 s[r]。改善重新变大时权重允许回落。权重在本轮所有 SQP 子问题中固定。
 
-本实验从第 0 轮重新训练 P1，采用相同初始控制和种子。每次加载实验目录的配置快照，按轮次续跑。每轮的 `joint_P1_P2/joint_history.csv` 和 P2 的 `sqp.csv` 记录实际权重。若该轮保留上轮解，记录的权重仍对应本轮尝试。
+本次试验选取 2% 上阈值和 0.5 平滑系数，权重上限沿用第 4 版，停止条件保持不变。每轮的 `joint_P1_P2/joint_history.csv` 和 P2 的 `sqp.csv` 记录 eta_prev、weight_target、weight_scale、lambda_v 和 lambda_a。前两行尚无上轮改善量，eta_prev 留空。即使未接受本轮轨迹，仍保存本轮用过的权重。续跑通过配置快照和联合历史恢复平滑比例。
 
 ## 沿用的连续版 2 设置
 
@@ -46,7 +44,7 @@ $py = 'D:/Anaconda/envs/my_pytorch/python.exe'
 
 ```text
 result_continuous_k5_70Mbit/
-└── 20261217_151747/
+└── 20261217_160127/
     ├── config/               P1、P2 配置和本次初始控制
     ├── P1/
     │   ├── iter_00/          初始波束表、PPO 模型、训练记录和服务计划
@@ -68,14 +66,14 @@ result_continuous_k5_70Mbit/
 指定 `--resume` 才会继续训练。将下面的示例路径替换为已有实验目录。续跑和出图均读取该目录的配置快照。
 
 ```powershell
-$run = './result_continuous_k5_70Mbit/20261217_151747'
+$run = './result_continuous_k5_70Mbit/20261217_160127'
 & $py -B -u run.py train --resume $run
 & $py -B -u run.py report --run-dir $run
 ```
 
 - 单独执行 `run.py report` 会刷新原始路线最近写入联合历史的实验报告，可追加 `--route alt` 选择备用路线。报告不启动训练。
 - 续跑从最后完成的交替轮次恢复，未完成的 PPO 训练可能从该轮开头重做。不要同时向同一个时间戳目录写入。回放目录仅支持出图。
-- 暂停的旧版实验可用 `& $py -B -u run.py train --resume ./results/original` 接续。程序将已完成的轮次复制到新时间戳目录，保留原目录，并使用导入时的本地配置。此后请指定新的时间戳目录续跑。`results/alt` 同理。
+- 仅从本版自适应实验续跑。旧版本的联合历史缺少权重状态，保留在原目录进行对照。
 
 ## 代码与算法
 
@@ -96,18 +94,18 @@ $run = './result_continuous_k5_70Mbit/20261217_151747'
 | `P2/iter_XX/corrections.csv` | 自第 1 轮起，每次校正的各步长复核记录。rank 从 0 开始，correction 为校正次数，comm 和 sense 为相对门限的线性裕度。最后五行为所选候选 |
 | `joint_P1_P2/iter_XX/` | 截至本轮的候选及保留目标、保留目标、推进与总能耗、射频能耗四张图。上级目录也保存最新版本 |
 
-新实验完成后可在本目录执行以下命令。第二条命令默认比较同级目录中连续版 2 的原始路线实验 20261217_094926、连续版 3 的 20261217_142422 和本次实验。可用 `--v2` 和 `--v3` 指定对照实验目录。
+新实验完成后可在本目录执行以下命令。第二条命令默认与同级目录中连续版 4 原始路线实验 20261217_151747 对比。可用 `--v4` 指定其他同场景的第 4 版对照实验。
 
 ```powershell
-& $py -B check_v4.py $run
+& $py -B check_v5.py $run
 & $py -B compare_runs.py $run
 ```
 
-`check_v4.py` 在内存中临时提升链路门限以检验非零梯度，检查三档权重切换、二次项、度量正定性、各轮网格和图表。`compare_runs.py` 生成 `analysis/rounds.csv`、`analysis/rounds_v2.csv`、`analysis/rounds_v3.csv`、`analysis/comparison.csv`、`analysis/heights.csv` 和 `analysis/comparison.png`。回落按 3.125 ms 步长回放，取指定区间内任一高点到后续低点的最大下降量。列 `drop_80_90_m` 对应 80–90 s，`drop_m` 对应 70–100 s。水平航程按同一回放的 1 s 边界点计算。能耗与联合目标按主网格记录。
+`check_v5.py` 在内存中临时提升链路门限以检验非零梯度，检查自适应权重计算和续跑一致性、二次项、度量正定性、各轮网格和图表。`compare_runs.py` 生成 `analysis/rounds.csv`、`analysis/rounds_v4.csv`、`analysis/comparison.csv`、`analysis/heights.csv` 和 `analysis/convergence.png`、`analysis/height_comparison.png`。回落按 3.125 ms 步长回放，取指定区间内任一高点到后续低点的最大下降量。列 `drop_80_90_m` 对应 80–90 s，`drop_m` 对应 70–100 s。水平航程按同一回放的 1 s 边界点计算。能耗与联合目标按主网格记录。
 
 | 文件 | 内容 |
 | --- | --- |
-| `analysis/comparison.png`、`analysis/stages.png` | 三版最终方案对比，以及分阶段权重下的局部高度曲线、最大回落和全程最大峰突出度 |
+| `analysis/convergence.png`、`analysis/height_comparison.png` | 第 4 和第 5 版的联合目标、能耗、实际权重、局部高度曲线、最大回落和全程最大峰突出度 |
 | `analysis/results.png`、`analysis/results.pdf` | 联合目标、推进能耗、完成时间、水平轨迹与链路裕度 |
 | `analysis/profiles/flight.png`、`analysis/profiles/rf.png` | 推进功率、速度、高度及射频功率 |
 | `analysis/profiles/profiles.csv`、`analysis/profiles/profiles.pdf` | 曲线数据与合并图 |

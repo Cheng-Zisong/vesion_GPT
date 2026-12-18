@@ -66,11 +66,12 @@ def main():
         if stale>=5:break
         d1,d2=paths.p1(i),paths.p2(i)
         d2.mkdir(exist_ok=True)
+        weights=vertical_weights(cfg,records)
         prev=best['J'];src='initial';fixed=fresh=None
         if i:
             trial=d2/'trial.npy'
             if not trial.exists():
-                V=Whole(plan,outer_round=i).optimize(U,d2);np.save(trial,V)
+                V=Whole(plan,step_weights=weights).optimize(U,d2);np.save(trial,V)
             V=np.load(trial)
             export_p2(d2,V)
             fixed=assess(plan,V)
@@ -88,7 +89,7 @@ def main():
         np.save(d2/'U.npy',U)
         pd.DataFrame(best['audit']).to_csv(d2/'grids.csv',index=False)
         records.append(dict(round=i,stale=stale,choice=src,fixed=fixed and fixed['J'],fresh=fresh and fresh['J'],
-              **vertical_weights(cfg,i),**{k:v for k,v in best.items() if k!='audit'}))
+              **weights,**{k:v for k,v in best.items() if k!='audit'}))
         temporary=history.with_suffix('.tmp')
         pd.DataFrame(records).to_csv(temporary,index=False)
         temporary.replace(history)

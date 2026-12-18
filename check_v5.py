@@ -4,11 +4,20 @@ from pathlib import Path
 import sys
 
 os.environ['CT_RUN_DIR'] = str(Path(sys.argv[1]).resolve())
-from solver import Whole, grid, paths, replay, np, pd, sp, valid
+from solver import Whole, grid, paths, replay, np, pd, sp, valid, cfg, vertical_weights
 
 
-def expected_weights(i):
-    return (0., 0.) if i < 5 else ((40., 160.) if i < 8 else (400., 1600.))
+def check_adaptation():
+    p=cfg['p2']['vertical_step_adaptive']
+    assert p==dict(eta_low=.0001,eta_high=.02,smoothing=.5,lambda_v_max=400.,lambda_a_max=1600.)
+    assert vertical_weights(cfg,[])==vertical_weights(cfg,[dict(J=1.)])
+    assert vertical_weights(cfg,[])['weight_scale']==0
+    for eta, previous, expected in [(.03,0,0),(.02,.8,.4),(.0001,0,.5),
+                                    (0,.4,.7),(0,1.,1.),(np.sqrt(.02*.0001),0,.25)]:
+        weights=vertical_weights(cfg,[dict(J=1.),dict(J=1.-eta,weight_scale=previous)])
+        np.testing.assert_allclose([weights['lambda_v'],weights['lambda_a']],
+                                   np.array([400,1600])*expected,atol=1e-9)
+    print('Adaptive startup, boundaries, log midpoint, plateau and recovery OK')
 
 
 def check_penalty():
@@ -47,10 +56,9 @@ def check_penalty():
     # Evaluate the added metric on physical node increments and verify
     # that linear costs, timing auxiliaries and constraints are unchanged.
     H0,g0,M0=sol._timing_metric(np.ones(n),np.zeros(n),sp.eye(n),d0)
-    for i in [0,1,4,5,7,8,25]:
-        sol=Whole(paths.p1(0)/'checked',outer_round=i)
-        lv,la=expected_weights(i)
-        assert sol.step_weights == dict(lambda_v=lv,lambda_a=la)
+    for scale in [0.,.031,.47,1.]:
+        lv,la=400*scale,1600*scale
+        sol=Whole(paths.p1(0)/'checked',step_weights=dict(lambda_v=lv,lambda_a=la))
         H,g,mat=sol._metric(np.ones(n),np.zeros(n),sp.eye(n),d0)
         assert H.shape == (n+sol.M-1,)*2 and mat.shape == (n,len(g))
         assert (M0-mat).nnz==0 and np.array_equal(g0,g)
@@ -72,20 +80,34 @@ def check_penalty():
 
 
 def check_rounds():
-    history = pd.read_csv(paths.history)
+    history = pd.read_csv(paths.history,float_precision='round_trip')
     assert history['round'].tolist() == list(range(len(history)))
     assert (np.diff(history.J) <= 1e-12).all()
+    scale=0.
+    records=history.to_dict('records')
+    fields=['eta_prev','weight_target','weight_scale','lambda_v','lambda_a']
     for i, row in history.iterrows():
         folder = paths.p2(i)
-        assert (row.lambda_v,row.lambda_a)==expected_weights(i)
+        eta,target=np.nan,0.
+        if i>=2:
+            eta=(history.J[i-2]-history.J[i-1])/history.J[i-2]
+            target=np.clip(np.log10(.02/max(eta,1.e-12))/np.log10(200),0.,1.)
+            scale=(target+scale)/2
+        expected=[eta,target,scale,400*scale,1600*scale]
+        np.testing.assert_allclose(row[fields].to_numpy(float),expected,atol=1.e-10,rtol=1.e-12)
+        # Round-trip CSV state must reproduce the next step without a filter reset.
+        resumed=vertical_weights(cfg,records[:i])
+        assert resumed['lambda_v']==row.lambda_v and resumed['lambda_a']==row.lambda_a
         grids = pd.read_csv(folder/'grids.csv')
         np.testing.assert_allclose(grids.dt, 1/np.array([20,40,80,160,320]))
         assert grids.err.max() <= .05 and grids.speed.max() <= .1
         assert grids.height.min() >= 60-1e-6
         assert grids[['c_db','s_db']].min().min() >= 10*np.log10(1-1e-6)
         if i:
-            sqp=pd.read_csv(folder/'sqp.csv')
-            assert len(sqp) and (sqp[['lambda_v','lambda_a']].values==expected_weights(i)).all()
+            sqp=pd.read_csv(folder/'sqp.csv',float_precision='round_trip')
+            assert len(sqp)
+            np.testing.assert_allclose(sqp[fields].to_numpy(),np.tile(expected,(len(sqp),1)),
+                                       atol=1.e-10,rtol=1.e-12)
             final = pd.read_csv(folder/'corrections.csv').tail(5)
             assert len(final) == 5 and final.passed.all()
             np.testing.assert_allclose(final.dt, grids.dt)
@@ -102,5 +124,6 @@ def check_rounds():
 
 
 if __name__ == '__main__':
+    check_adaptation()
     check_penalty()
     check_rounds()

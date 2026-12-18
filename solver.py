@@ -8,9 +8,9 @@ from copy import deepcopy
 
 class Whole(GridSQP):
     speed_fraction=.98
-    def __init__(self,d,outer_round=0):
+    def __init__(self,d,step_weights=None):
         super().__init__(cfg,d/'p1_plan_best.csv')
-        self.step_weights=vertical_weights(cfg,outer_round)
+        self.step_weights=vertical_weights(cfg,[]) if step_weights is None else dict(step_weights)
         self.links=link_args(self.isac)
         self.svc=self.plan.Ecpu+self.plan.E_RF_J
         c=deepcopy(cfg)
